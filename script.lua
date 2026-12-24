@@ -1,11 +1,11 @@
--- language: Luau, file: SkeletonESP_SilentAIM_AutoLead_Creator.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: CHILE_PROJECT.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
 local LP = P.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
-local old = PG:FindFirstChild("SkeletonESP")
+local old = PG:FindFirstChild("CHILE PROJECT") or PG:FindFirstChild("SkeletonESP")
 if old then
     local unload = old:FindFirstChild("Unload")
     if unload and unload:IsA("BindableEvent") then unload:Fire() end
@@ -457,7 +457,7 @@ task.spawn(function()
     end
 end)
 
--- SILENT AIM CORE — только Head + авто-упреждение
+-- SILENT AIM CORE
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local head = m:FindFirstChild("Head")
@@ -625,7 +625,7 @@ local function buildGui()
     state.drag = nil
 
     local gui = make("ScreenGui", PG, {
-        Name = "SkeletonESP", IgnoreGuiInset = true, ResetOnSpawn = false,
+        Name = "CHILE PROJECT", IgnoreGuiInset = true, ResetOnSpawn = false,
         DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     })
     pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
@@ -673,7 +673,7 @@ local function buildGui()
     end
 
     local dragGrip = make("TextButton", panel, {
-        Name = "DragGrip", Text = "Настройки", AutoButtonColor = false,
+        Name = "DragGrip", Text = "CHILE PROJECT", AutoButtonColor = false,
         Font = Enum.Font.GothamBold, TextSize = 17, TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1,
         Position = UDim2.fromOffset(16, 5), Size = UDim2.fromOffset(260, 36), ZIndex = 22
@@ -710,7 +710,6 @@ local function buildGui()
     state.tabESP = tabESP
     state.tabCombo = tabCombo
 
-    -- подпись создателя внизу панели
     local creatorLabel = make("TextLabel", panel, {
         Name = "CreatorLabel",
         BackgroundTransparency = 1,
@@ -728,7 +727,7 @@ local function buildGui()
     local function makeScroll(contentHeight)
         return make("ScrollingFrame", panel, {
             Position = UDim2.fromOffset(12, 82),
-            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 120),  -- оставляем место под подпись
+            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 120),
             BackgroundTransparency = 1, BorderSizePixel = 0,
             ScrollBarThickness = 4, ScrollBarImageColor3 = C.border,
             CanvasSize = UDim2.fromOffset(0, contentHeight),
