@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_AutoLead.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_AutoLead_Creator.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -30,7 +30,7 @@ local S = {
         spreadCompensation = 1.0,
         holdOnReleaseMs = 80,
         noRecoil = true,
-        autoLead = true    -- авто-упреждение (замена слайдера)
+        autoLead = true
     }
 }
 
@@ -519,7 +519,6 @@ local function findBestTarget()
     return best, bestDist
 end
 
--- Авто-упреждение: учитывает скорость цели и пинг, при неподвижной = строго Head.Position
 local function aimPoint(target)
     if not target or not target.Parent then return nil end
     if not S.silentaim.autoLead then
@@ -529,13 +528,10 @@ local function aimPoint(target)
     if not vel or vel.Magnitude < 0.5 then
         return target.Position
     end
-    -- время полёта = кадр + пинг (сек)
     local ping = 0.04
     pcall(function()
         local p = LP:GetNetworkPing()
-        if type(p) == "number" and p > 0 then
-            ping = p
-        end
+        if type(p) == "number" and p > 0 then ping = p end
     end)
     local leadTime = (1 / 60) + math.clamp(ping, 0.0, 0.25)
     return target.Position + vel * leadTime
@@ -621,7 +617,7 @@ local C = {
     danger = Color3.fromRGB(255, 113, 113),
     cyan   = Color3.fromRGB(0, 220, 220)
 }
-local WIDTH, HEIGHT = 400, 640
+local WIDTH, HEIGHT = 400, 660
 
 local function buildGui()
     table.clear(state.bindButtons)
@@ -714,10 +710,25 @@ local function buildGui()
     state.tabESP = tabESP
     state.tabCombo = tabCombo
 
+    -- подпись создателя внизу панели
+    local creatorLabel = make("TextLabel", panel, {
+        Name = "CreatorLabel",
+        BackgroundTransparency = 1,
+        Text = "Создатель — https://t.me/Gde_Chile",
+        Position = UDim2.fromOffset(12, HEIGHT - 28),
+        Size = UDim2.fromOffset(WIDTH - 24, 20),
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = C.muted,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 22
+    })
+
     local function makeScroll(contentHeight)
         return make("ScrollingFrame", panel, {
             Position = UDim2.fromOffset(12, 82),
-            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 94),
+            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 120),  -- оставляем место под подпись
             BackgroundTransparency = 1, BorderSizePixel = 0,
             ScrollBarThickness = 4, ScrollBarImageColor3 = C.border,
             CanvasSize = UDim2.fromOffset(0, contentHeight),
