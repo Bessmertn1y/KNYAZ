@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_FovLock.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_FovFixed.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -48,9 +48,8 @@ local aimPart = nil
 local releaseDeadline = 0
 local silentBlocked = false
 
--- FOV-lock: камера на момент старта захвата
-local aimStartCF = nil
-local frameOrigin = nil
+-- preSnapCF — реальная камера игрока в этом кадре ДО нашего снапа
+local preSnapCF = nil
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -402,7 +401,7 @@ local function checkGrenade()
         end
     end
     silentBlocked = blocked
-    if blocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0; aimStartCF = nil end
+    if blocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0 end
 end
 local charConnections = {}
 local function bindCharacter(char)
@@ -410,7 +409,7 @@ local function bindCharacter(char)
     table.clear(charConnections)
     if not char then return end
     table.insert(charConnections, char.ChildAdded:Connect(function(child)
-        if child:IsA("Tool") then checkGrenade(); if silentBlocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0; aimStartCF = nil end end
+        if child:IsA("Tool") then checkGrenade(); if silentBlocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0 end end
     end))
     table.insert(charConnections, char.ChildRemoved:Connect(function(child)
         if child:IsA("Tool") then task.defer(checkGrenade) end
@@ -421,7 +420,7 @@ LP.CharacterAdded:Connect(function(char) task.wait(0.2); bindCharacter(char) end
 if LP.Character then bindCharacter(LP.Character) end
 task.spawn(function() while running do task.wait(0.1); checkGrenade() end end)
 
--- SILENT AIM CORE
+-- SILENT AIM
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local part = m:FindFirstChild(S.silentaim.bone)
@@ -444,25 +443,37 @@ local function aimPoint(target)
     return target.Position
 end
 
--- FOV check относительно сохранённой aimStartCF (до снапа)
+-- FOV: считаем от preSnapCF (реальная камера игрока до нашего снапа в этом кадре)
 local function inFov(target)
+    if not target or not target.Parent then return false end
     local cam = workspace.CurrentCamera
-    if not cam or not target or not target.Parent then return false end
-    local refCF = aimStartCF or cam.CFrame
+    if not cam then return false end
+    local refCF = preSnapCF or cam.CFrame
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
-    local sp, onScreen = cam:WorldToViewportPoint(target.Position)
-    if not onScreen or sp.Z <= 0 then return false end
-    local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
-    return d.Magnitude <= S.silentaim.fov
+    -- WorldToViewportPoint от текущей камеры, но направление — из refCF
+    -- проще: сравниваем угол между refCF.LookVector и вектором на цель
+    local toTarget = target.Position - refCF.Position
+    if toTarget.Magnitude < 1 then return true end
+    local dir = toTarget.Unit
+    local look = refCF.LookVector
+    local dot = math.clamp(dir:Dot(look), -1, 1)
+    local angle = math.acos(dot)
+    -- fov в пикселях → переводим в угол по вертикали/горизонтали
+    -- используем горизонтальный угол обзора камеры через FieldOfView (вертикальный)
+    local vFovRad = math.rad(cam.FieldOfView)
+    local tanHalfV = math.tan(vFovRad / 2)
+    -- пиксельный радиус FOV → доля половины высоты экрана → тангенс угла
+    local halfH = vp.Y / 2
+    local targetTan = (S.silentaim.fov / halfH) * tanHalfV
+    local targetAngle = math.atan(targetTan)
+    return angle <= targetAngle
 end
 
 local function findBestTarget()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
-    local vp = cam.ViewportSize
-    local center = Vector2.new(vp.X / 2, vp.Y / 2)
-    local fov = S.silentaim.fov
+    local refCF = preSnapCF or cam.CFrame
     local index = buildIndex()
     local best, bestDist = nil, math.huge
     for h in pairs(tracked) do
@@ -472,12 +483,14 @@ local function findBestTarget()
                 local owner = findOwner(m, h, index)
                 if owner ~= LP and not isAlly(owner) then
                     local part = getAimPart(m)
-                    if part then
+                    if part and inFov(part) then
                         local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                         if onScreen and sp.Z > 0 then
+                            local vp = cam.ViewportSize
+                            local center = Vector2.new(vp.X / 2, vp.Y / 2)
                             local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
                             local dist = d.Magnitude
-                            if dist <= fov and dist < bestDist then bestDist = dist; best = part end
+                            if dist < bestDist then bestDist = dist; best = part end
                         end
                     end
                 end
@@ -492,10 +505,11 @@ local function applyCamera(target)
     if not target or not target.Parent then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    if not frameOrigin then frameOrigin = cam.CFrame.Position end
+    -- ВАЖНО: origin = ТЕКУЩАЯ позиция камеры, а не сохранённая на старте
+    local origin = cam.CFrame.Position
     local ap = aimPoint(target)
     if not ap then return end
-    local goal = CFrame.lookAt(frameOrigin, ap)
+    local goal = CFrame.lookAt(origin, ap)
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
     if t >= 0.999 then
         cam.CFrame = goal
@@ -507,30 +521,20 @@ end
 local function startAim()
     if silentBlocked then return end
     if not S.silentaim.enabled then return end
-    -- Фиксируем CFrame камеры на момент нажатия — FOV считается от него.
+    -- preSnapCF = реальная камера игрока ДО первого снапа этого захвата
     local cam = workspace.CurrentCamera
     if not cam then return end
-    aimStartCF = cam.CFrame
+    preSnapCF = cam.CFrame
     local target = findBestTarget()
-    if not target then
-        aimStartCF = nil
-        return
-    end
-    -- Проверяем цель в FOV относительно aimStartCF
-    if not inFov(target) then
-        aimStartCF = nil
-        return
-    end
+    if not target then return end
     aimPart = target
     aiming = true
-    frameOrigin = aimStartCF.Position
     applyCamera(target)
 end
 
 local function stopAim()
     aiming = false
-    frameOrigin = nil
-    aimStartCF = nil
+    preSnapCF = nil
     if S.silentaim.holdOnReleaseMs > 0 then
         releaseDeadline = tick() + S.silentaim.holdOnReleaseMs / 1000
     end
@@ -562,7 +566,7 @@ local function refreshBinds()
     end
 end
 
--- MENU
+-- MENU (та же структура с вкладками ESP/Combo)
 local C = {
     panel  = Color3.fromRGB(19, 24, 32), card = Color3.fromRGB(29, 36, 47),
     border = Color3.fromRGB(49, 59, 75), text = Color3.fromRGB(242, 246, 252),
@@ -815,7 +819,7 @@ local function buildGui()
     makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
-        if not value then aiming = false; releaseDeadline = 0; aimStartCF = nil end
+        if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil end
     end)
     label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
     makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
@@ -941,7 +945,6 @@ end
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
         aimHold = true
-        frameOrigin = nil
         startAim()
     end
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
@@ -983,46 +986,48 @@ connect(U.InputEnded, function(input)
     end
 end)
 
--- SilentAIM tick: FOV-проверка относительно aimStartCF, чтобы цель вне FOV не захватывалась
+-- SilentAIM tick: preSnapCF обновляется каждый кадр ДО applyCamera
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
     if aimHold then
-        if aimStartCF then
-            local target = findBestTarget()
-            if target and inFov(target) then
-                aimPart = target
-                aiming = true
-                applyCamera(target)
-                if S.silentaim.noRecoil then
-                    local cam = workspace.CurrentCamera
-                    if cam and frameOrigin then
-                        local ap = aimPoint(target)
-                        if ap then cam.CFrame = CFrame.lookAt(frameOrigin, ap) end
-                    end
-                end
-            else
-                -- цель вышла за FOV или исчезла — отпускаем, но только если не удерживаем
-                if not aimHold then aiming = false; frameOrigin = nil; aimStartCF = nil end
+        -- 1) Фиксируем реальную камеру игрока в этом кадре ДО снапа
+        preSnapCF = cam.CFrame
+        -- 2) Ищем цель, проверяя FOV относительно preSnapCF
+        local target = findBestTarget()
+        if target then
+            aimPart = target
+            aiming = true
+            applyCamera(target)
+            if S.silentaim.noRecoil then
+                local ap = aimPoint(target)
+                if ap then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, ap) end
             end
+        else
+            -- цель вышла из FOV — отпускаем
+            aiming = false
+            aimPart = nil
         end
     elseif aiming and releaseDeadline > 0 then
         if tick() >= releaseDeadline then
             releaseDeadline = 0
             aiming = false
-            frameOrigin = nil
-            aimStartCF = nil
+            preSnapCF = nil
         else
-            if aimPart and aimPart.Parent and inFov(aimPart) then applyCamera(aimPart) end
+            -- во время удержания после отпускания НЕ пересчитываем FOV,
+            -- просто доводим камеру к последней цели
+            if aimPart and aimPart.Parent then applyCamera(aimPart) end
         end
     end
 end)
 
--- Heartbeat second-pass snap (only if target still in FOV)
+-- Heartbeat second-pass snap (same logic, no FOV re-check after we already locked)
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
     if not aimPart or not aimPart.Parent then return end
-    if not inFov(aimPart) then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local origin = cam.CFrame.Position
@@ -1054,7 +1059,7 @@ end)
 -- auto heal
 local function resetTransient()
     aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
-    frameOrigin = nil; aimStartCF = nil
+    preSnapCF = nil
     clear()
     table.clear(tracked)
     for _, x in ipairs(workspace:GetDescendants()) do
