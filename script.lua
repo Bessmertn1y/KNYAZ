@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_GrenadeBlock.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_CenterHead.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -30,7 +30,7 @@ local S = {
         spreadCompensation = 1.0,
         holdOnReleaseMs = 80,
         noRecoil = true,
-        lead = 0.5
+        lead = 0.0
     }
 }
 
@@ -46,7 +46,7 @@ local aiming = false
 local aimHold = false
 local aimPart = nil
 local releaseDeadline = 0
-local silentBlocked = false   -- блокировка при гранате в руках
+local silentBlocked = false
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -68,7 +68,6 @@ local function make(class, parent, props)
     return object
 end
 
--- data helpers
 local function track(x)
     if x and x:IsA("Humanoid") then tracked[x] = true end
 end
@@ -185,7 +184,6 @@ local function isAlly(owner)
     return owner.Team == LP.Team
 end
 
--- drawing helpers
 local function newLine(color, z)
     if not state.overlay or not state.overlay.Parent then return nil end
     return make("Frame", state.overlay, {
@@ -367,10 +365,7 @@ local function renderHead(cam, data)
     end
 end
 
--- ══════════════════════════════════════════════════════════════════════════
---  GRENADE DETECTION / SILENT AIM BLOCK
--- ══════════════════════════════════════════════════════════════════════════
-
+-- GRENADE DETECTION
 local GRENADE_PATTERNS = {
     "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
     "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact"
@@ -380,11 +375,8 @@ local function isGrenadeTool(tool)
     if not tool or not tool:IsA("Tool") then return false end
     local name = string.lower(tool.Name)
     for _, pattern in ipairs(GRENADE_PATTERNS) do
-        if string.find(name, pattern, 1, true) then
-            return true
-        end
+        if string.find(name, pattern, 1, true) then return true end
     end
-    -- also check attributes like ToolType / GrenadeType
     for _, attr in ipairs({"ToolType", "Type", "Class", "Category"}) do
         local v = tool:GetAttribute(attr)
         if type(v) == "string" then
@@ -402,32 +394,20 @@ local function checkGrenade()
     local blocked = false
     if char then
         for _, child in ipairs(char:GetChildren()) do
-            if child:IsA("Tool") and isGrenadeTool(child) then
-                blocked = true
-                break
-            end
+            if child:IsA("Tool") and isGrenadeTool(child) then blocked = true break end
         end
-        -- also check any nested tool under accessories (rare)
         if not blocked then
             for _, d in ipairs(char:GetDescendants()) do
-                if d:IsA("Tool") and isGrenadeTool(d) then
-                    blocked = true
-                    break
-                end
+                if d:IsA("Tool") and isGrenadeTool(d) then blocked = true break end
             end
         end
     end
     silentBlocked = blocked
     if blocked then
-        -- immediately stop any active aim
-        aiming = false
-        aimHold = false
-        aimPart = nil
-        releaseDeadline = 0
+        aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
     end
 end
 
--- Track character children changes
 local charConnections = {}
 local function bindCharacter(char)
     for _, c in ipairs(charConnections) do c:Disconnect() end
@@ -436,19 +416,13 @@ local function bindCharacter(char)
     table.insert(charConnections, char.ChildAdded:Connect(function(child)
         if child:IsA("Tool") then
             checkGrenade()
-            -- if grenade just equipped - stop aiming immediately
             if silentBlocked then
-                aiming = false
-                aimHold = false
-                aimPart = nil
-                releaseDeadline = 0
+                aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
             end
         end
     end))
     table.insert(charConnections, char.ChildRemoved:Connect(function(child)
-        if child:IsA("Tool") then
-            task.defer(checkGrenade)
-        end
+        if child:IsA("Tool") then task.defer(checkGrenade) end
     end))
     checkGrenade()
 end
@@ -457,12 +431,8 @@ LP.CharacterAdded:Connect(function(char)
     task.wait(0.2)
     bindCharacter(char)
 end)
+if LP.Character then bindCharacter(LP.Character) end
 
-if LP.Character then
-    bindCharacter(LP.Character)
-end
-
--- watchdog: check grenade state every 0.1s (в случае если инструмент не пересоздается, а меняется Equipment)
 task.spawn(function()
     while running do
         task.wait(0.1)
@@ -470,10 +440,7 @@ task.spawn(function()
     end
 end)
 
--- ══════════════════════════════════════════════════════════════════════════
---  SILENT AIM CORE
--- ══════════════════════════════════════════════════════════════════════════
-
+-- SILENT AIM CORE
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local part = m:FindFirstChild(S.silentaim.bone)
@@ -515,14 +482,16 @@ local function findBestTarget()
     return best, bestDist
 end
 
-local function predictedPos(target)
+-- Точная точка прицеливания: центр Head (совпадает с центром круга ESP)
+local function aimPoint(target)
     if not target or not target.Parent then return nil end
-    local lead = S.silentaim.lead or 0
-    if lead <= 0 then return target.Position end
-    local vel = target.AssemblyLinearVelocity
-    if not vel or vel.Magnitude < 0.5 then return target.Position end
-    local lt = 1 / 60 + 0.04
-    return target.Position + vel * lt * lead
+    if S.silentaim.lead and S.silentaim.lead > 0 then
+        local vel = target.AssemblyLinearVelocity
+        if vel and vel.Magnitude > 0.5 then
+            return target.Position + vel * (1 / 60 + 0.04) * S.silentaim.lead
+        end
+    end
+    return target.Position
 end
 
 local frameOrigin = nil
@@ -533,8 +502,9 @@ local function applyCamera(target)
     local cam = workspace.CurrentCamera
     if not cam then return end
     if not frameOrigin then frameOrigin = cam.CFrame.Position end
-    local aimPos = predictedPos(target) or target.Position
-    local goal = CFrame.lookAt(frameOrigin, aimPos)
+    local ap = aimPoint(target)
+    if not ap then return end
+    local goal = CFrame.lookAt(frameOrigin, ap)
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
     if t >= 0.999 then
         cam.CFrame = goal
@@ -588,10 +558,7 @@ local function refreshBinds()
     end
 end
 
--- ══════════════════════════════════════════════════════════════════════════
---  MENU
--- ══════════════════════════════════════════════════════════════════════════
-
+-- MENU (обновленная карточка Combo с "Упреждение" по умолчанию 0)
 local C = {
     panel  = Color3.fromRGB(19, 24, 32),
     card   = Color3.fromRGB(29, 36, 47),
@@ -1058,8 +1025,10 @@ connect(R.RenderStepped, function()
             if S.silentaim.noRecoil then
                 local cam = workspace.CurrentCamera
                 if cam and frameOrigin then
-                    local aimPos = predictedPos(target) or target.Position
-                    cam.CFrame = CFrame.lookAt(frameOrigin, aimPos)
+                    local ap = aimPoint(target)
+                    if ap then
+                        cam.CFrame = CFrame.lookAt(frameOrigin, ap)
+                    end
                 end
             end
         end
@@ -1075,7 +1044,7 @@ connect(R.RenderStepped, function()
     if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap
+-- Heartbeat second-pass snap (same aim point — center of Head)
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
@@ -1083,8 +1052,10 @@ connect(R.Heartbeat, function()
     local cam = workspace.CurrentCamera
     if not cam then return end
     local origin = cam.CFrame.Position
-    local aimPos = predictedPos(aimPart) or aimPart.Position
-    cam.CFrame = CFrame.lookAt(origin, aimPos)
+    local ap = aimPoint(aimPart)
+    if ap then
+        cam.CFrame = CFrame.lookAt(origin, ap)
+    end
 end)
 
 -- ESP render
