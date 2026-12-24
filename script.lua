@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_Base_FOV_Medkit.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_AutoLead.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -30,7 +30,7 @@ local S = {
         spreadCompensation = 1.0,
         holdOnReleaseMs = 80,
         noRecoil = true,
-        lead = 0.0
+        autoLead = true    -- авто-упреждение (замена слайдера)
     }
 }
 
@@ -366,15 +366,11 @@ local function renderHead(cam, data)
     end
 end
 
--- ══════════════════════════════════════════════════════════════════════════
---  BLOCK ITEMS: grenades + medical (Повязка / Жгут / Аптечка первой помощи)
--- ══════════════════════════════════════════════════════════════════════════
+-- BLOCK ITEMS
 local BLOCK_PATTERNS = {
-    -- grenades
     "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
     "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact",
     "semtex", "cluster", "thermite",
-    -- medical (RU + EN)
     "повязка", "жгут", "аптечка", "аптечк", "бинт", "медиц", "медпакет",
     "bandage", "tourniquet", "medkit", "med kit", "first aid", "firstaid",
     "heal", "health", "painkiller", "medicine"
@@ -432,19 +428,14 @@ local function bindCharacter(char)
     table.insert(charConnections, char.ChildAdded:Connect(function(child)
         if child:IsA("Tool") then
             checkBlocked()
-            -- also bind Activated / Equipped: while in use, block
             local c1 = child.Activated:Connect(function()
                 if isBlockedTool(child) then
                     silentBlocked = true
                     aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
                 end
             end)
-            local c2 = child.Equipped:Connect(function()
-                task.defer(checkBlocked)
-            end)
-            local c3 = child.Unequipped:Connect(function()
-                task.defer(checkBlocked)
-            end)
+            local c2 = child.Equipped:Connect(function() task.defer(checkBlocked) end)
+            local c3 = child.Unequipped:Connect(function() task.defer(checkBlocked) end)
             table.insert(toolConnections, c1)
             table.insert(toolConnections, c2)
             table.insert(toolConnections, c3)
@@ -466,19 +457,18 @@ task.spawn(function()
     end
 end)
 
--- SILENT AIM CORE
+-- SILENT AIM CORE — только Head + авто-упреждение
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
-    local part = m:FindFirstChild(S.silentaim.bone)
-    if part and part:IsA("BasePart") then return part end
-    for _, alt in ipairs({"Head", "UpperTorso", "HumanoidRootPart", "Torso"}) do
+    local head = m:FindFirstChild("Head")
+    if head and head:IsA("BasePart") then return head end
+    for _, alt in ipairs({"UpperTorso","HumanoidRootPart","Torso"}) do
         local p = m:FindFirstChild(alt)
         if p and p:IsA("BasePart") then return p end
     end
     return nil
 end
 
--- Strict angular FOV filter: true only if inside the FOV circle relative to preSnapCF
 local function inFov(part, refCF)
     if not part or not part.Parent then return false end
     local cam = workspace.CurrentCamera
@@ -488,8 +478,7 @@ local function inFov(part, refCF)
     local toTarget = part.Position - refCF.Position
     if toTarget.Magnitude < 0.1 then return true end
     local dir = toTarget.Unit
-    local look = refCF.LookVector
-    local dot = math.clamp(dir:Dot(look), -1, 1)
+    local dot = math.clamp(dir:Dot(refCF.LookVector), -1, 1)
     local angle = math.acos(dot)
     local vFovRad = math.rad(cam.FieldOfView)
     local tanHalfV = math.tan(vFovRad / 2)
@@ -530,15 +519,26 @@ local function findBestTarget()
     return best, bestDist
 end
 
+-- Авто-упреждение: учитывает скорость цели и пинг, при неподвижной = строго Head.Position
 local function aimPoint(target)
     if not target or not target.Parent then return nil end
-    if S.silentaim.lead and S.silentaim.lead > 0 then
-        local vel = target.AssemblyLinearVelocity
-        if vel and vel.Magnitude > 0.5 then
-            return target.Position + vel * (1 / 60 + 0.04) * S.silentaim.lead
-        end
+    if not S.silentaim.autoLead then
+        return target.Position
     end
-    return target.Position
+    local vel = target.AssemblyLinearVelocity
+    if not vel or vel.Magnitude < 0.5 then
+        return target.Position
+    end
+    -- время полёта = кадр + пинг (сек)
+    local ping = 0.04
+    pcall(function()
+        local p = LP:GetNetworkPing()
+        if type(p) == "number" and p > 0 then
+            ping = p
+        end
+    end)
+    local leadTime = (1 / 60) + math.clamp(ping, 0.0, 0.25)
+    return target.Position + vel * leadTime
 end
 
 local frameOrigin = nil
@@ -872,7 +872,7 @@ local function buildGui()
     makeBind(scrollESP, "Клавиша меню", 272, "menuKey")
     makeBind(scrollESP, "Клавиша ESP", 320, "espKey")
 
-    local aimCard = card(scrollCombo, 0, 300)
+    local aimCard = card(scrollCombo, 0, 270)
     label(aimCard, "SilentAIM (Camera)", 12, 1, 240, 30, 14, C.text, true)
     makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
@@ -886,57 +886,41 @@ local function buildGui()
             S.silentaim.fov = v
             if S.silentaim.enabled then updateFovVisual() end
         end)
-    label(aimCard, "Кость", 12, 70, 100, 25, 12, C.muted)
-    local boneOrder = {"Head", "UpperTorso", "HumanoidRootPart"}
-    local boneIndex = 1
-    for i, b in ipairs(boneOrder) do if b == S.silentaim.bone then boneIndex = i break end end
-    local boneBtn = make("TextButton", aimCard, {
-        Position = UDim2.fromOffset(120, 68), Size = UDim2.fromOffset(197, 26),
-        Text = boneOrder[boneIndex], TextSize = 12, TextColor3 = C.text,
-        Font = Enum.Font.GothamMedium, BackgroundColor3 = C.panel,
-        AutoButtonColor = true, BorderSizePixel = 0, ZIndex = 23
-    })
-    round(boneBtn, 6); border(boneBtn)
-    connect(boneBtn.Activated, function()
-        boneIndex = boneIndex % #boneOrder + 1
-        S.silentaim.bone = boneOrder[boneIndex]
-        boneBtn.Text = S.silentaim.bone
-    end)
 
-    label(aimCard, "Жёсткость", 12, 102, 100, 25, 12, C.muted)
-    makeSlider(aimCard, 102, S.silentaim.spreadCompensation, 0, 1, false,
+    label(aimCard, "Жёсткость", 12, 70, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 70, S.silentaim.spreadCompensation, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v) S.silentaim.spreadCompensation = v end)
 
-    label(aimCard, "Держать после клика", 12, 134, 180, 25, 12, C.muted)
-    makeSlider(aimCard, 134, S.silentaim.holdOnReleaseMs, 0, 200, true,
+    label(aimCard, "Держать после клика", 12, 102, 180, 25, 12, C.muted)
+    makeSlider(aimCard, 102, S.silentaim.holdOnReleaseMs, 0, 200, true,
         function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
         function(v) S.silentaim.holdOnReleaseMs = v end)
 
-    label(aimCard, "Убрать отдачу", 12, 166, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 167, S.silentaim.noRecoil, function(value)
+    label(aimCard, "Убрать отдачу", 12, 134, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 135, S.silentaim.noRecoil, function(value)
         S.silentaim.noRecoil = value
     end)
 
-    label(aimCard, "Упреждение (даль)", 12, 198, 180, 25, 12, C.muted)
-    makeSlider(aimCard, 198, S.silentaim.lead, 0, 1, false,
-        function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-        function(v) S.silentaim.lead = v end)
+    label(aimCard, "Авто-упреждение", 12, 166, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 167, S.silentaim.autoLead, function(value)
+        S.silentaim.autoLead = value
+    end)
 
-    label(aimCard, "Прозрачность FOV", 12, 230, 130, 25, 12, C.muted)
-    makeSlider(aimCard, 230, S.silentaim.transparency, 0, 1, false,
+    label(aimCard, "Прозрачность FOV", 12, 198, 130, 25, 12, C.muted)
+    makeSlider(aimCard, 198, S.silentaim.transparency, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v)
             S.silentaim.transparency = v
             if state.fovStroke then state.fovStroke.Transparency = v end
         end)
-    label(aimCard, "Показывать круг FOV", 12, 262, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 263, S.silentaim.showFov, function(value)
+    label(aimCard, "Показывать круг FOV", 12, 230, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 231, S.silentaim.showFov, function(value)
         S.silentaim.showFov = value
         updateFovVisual()
     end)
 
-    makeBind(scrollCombo, "Клавиша SilentAIM", 308, "aimKey")
+    makeBind(scrollCombo, "Клавиша SilentAIM", 278, "aimKey")
 
     local function refreshTabs()
         tabESP.TextColor3 = state.activeTab == "ESP" and C.text or C.muted
@@ -1070,7 +1054,6 @@ connect(R.RenderStepped, function()
     local cam = workspace.CurrentCamera
     if not cam then return end
     if aimHold then
-        -- обновляем preSnapCF каждый кадр — FOV проверяется относительно реальной камеры до снапа
         preSnapCF = cam.CFrame
         local target = findBestTarget()
         if target then
@@ -1084,7 +1067,6 @@ connect(R.RenderStepped, function()
                 end
             end
         else
-            -- цель вышла за FOV — отпускаем
             aiming = false
             aimPart = nil
         end
