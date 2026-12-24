@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_Recoil.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_DefaultsFinal.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -17,21 +17,21 @@ local S = {
     menuKey = Enum.KeyCode.RightShift,
     espKey  = Enum.KeyCode.F1,
     aimKey  = Enum.KeyCode.F2,
-    skeleton  = {enabled = true, transparency = 0.3},
-    head      = {enabled = true, transparency = 0.3},
+    skeleton  = {enabled = true, transparency = 0.4},
+    head      = {enabled = true, transparency = 0.4},
     direction = {enabled = true, transparency = 0.3},
     silentaim = {
         enabled = false,
-        fov = 180,
+        fov = 33,
         bone = "Head",
         transparency = 0.35,
         showFov = true,
         ignoreTeam = true,
         spreadCompensation = 1.0,
         holdOnReleaseMs = 80,
-        recoil = 0.35,        -- 0..1, амплитуда подброса ствола
-        shake = 0.20,         -- 0..1, амплитуда тряски
-        recoilRecoverMs = 180 -- 0..500 мс, скорость возврата отдачи
+        recoil = 1.0,
+        shake = 1.0,
+        recoilRecoverMs = 500
     }
 }
 
@@ -48,9 +48,7 @@ local aimHold = false
 local aimPart = nil
 local gui, overlay
 local releaseDeadline = 0
-
--- recoil/shake state
-local recoilPitch = 0      -- накопленный подброс (в радианах)
+local recoilPitch = 0
 local lastShot = 0
 local shakeSeed = 0
 
@@ -436,7 +434,6 @@ local function applyCamera(target)
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
     local base = (t >= 0.999) and goal or (t > 0 and cam.CFrame:Lerp(goal, t) or cam.CFrame)
 
-    -- накладываем отдачу (pitch kick) и тряску (roll/pitch/yaw high-freq)
     if S.silentaim.recoil > 0 or S.silentaim.shake > 0 then
         local now = tick()
         local rec = S.silentaim.recoil
@@ -561,6 +558,10 @@ connect(R.RenderStepped, function()
     end
     updateFovVisual()
 end)
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  MENU
+-- ══════════════════════════════════════════════════════════════════════════
 
 local C = {
     panel  = Color3.fromRGB(19, 24, 32),
