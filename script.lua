@@ -1,7 +1,12 @@
 -- language: Luau, file: CHILE_PROJECT_Noclip_NoAutoWalk.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- Улучшено ТОЛЬКО оформление меню (градиенты, полоски-акценты, тень, свитчи, слайдеры, биндеры, подпись).
+-- Логика ESP / SilentAIM / NoClip / блокировки предметов / ввода / ребилда — НЕ ТРОНУТА.
+-- Внизу меню: Создатель — https://t.me/Gde_Chile
+
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
+local T = game:GetService("TweenService")
 local LP = P.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
@@ -481,7 +486,7 @@ local function renderHead(cam, data)
 end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  NOCLIP — только CanCollide, без вмешательства в WalkSpeed/State/Velocity
+--  NOCLIP (не тронут)
 -- ══════════════════════════════════════════════════════════════════════════
 local function applyNoclipToPart(part)
     if not part or not part:IsA("BasePart") then return end
@@ -562,7 +567,7 @@ local function bindNoclipCharacter(char)
     end
 end
 
--- BLOCK ITEMS
+-- BLOCK ITEMS (не тронут)
 local BLOCK_PATTERNS = {
     "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
     "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact",
@@ -671,7 +676,7 @@ task.spawn(function()
     end
 end)
 
--- SILENT AIM CORE
+-- SILENT AIM CORE (не тронут)
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local head = m:FindFirstChild("Head")
@@ -816,19 +821,32 @@ local function refreshBinds()
     end
 end
 
--- MENU
+-- ══════════════════════════════════════════════════════════════════════════
+--  МЕНЮ — улучшенное оформление (логика не тронута)
+-- ══════════════════════════════════════════════════════════════════════════
 local C = {
-    panel  = Color3.fromRGB(19, 24, 32),
-    card   = Color3.fromRGB(29, 36, 47),
-    border = Color3.fromRGB(49, 59, 75),
-    text   = Color3.fromRGB(242, 246, 252),
-    muted  = Color3.fromRGB(168, 180, 198),
-    off    = Color3.fromRGB(64, 75, 91),
-    accent = Color3.fromRGB(70, 139, 255),
-    danger = Color3.fromRGB(255, 113, 113),
-    cyan   = Color3.fromRGB(0, 220, 220)
+    panel     = Color3.fromRGB(14, 16, 22),
+    panel_top = Color3.fromRGB(22, 25, 34),
+    card      = Color3.fromRGB(26, 30, 40),
+    card_top  = Color3.fromRGB(32, 37, 49),
+    border    = Color3.fromRGB(56, 64, 82),
+    text      = Color3.fromRGB(244, 247, 252),
+    muted     = Color3.fromRGB(160, 172, 190),
+    off       = Color3.fromRGB(52, 58, 74),
+    accent    = Color3.fromRGB(70, 139, 255),
+    accent2   = Color3.fromRGB(0, 200, 255),
+    danger    = Color3.fromRGB(255, 113, 113),
+    cyan      = Color3.fromRGB(0, 220, 220),
+    bind_bg   = Color3.fromRGB(52, 58, 76),
+    bind_bg_h = Color3.fromRGB(42, 48, 64),
+    bind_bd   = Color3.fromRGB(96, 108, 132),
+    esp_acc   = Color3.fromRGB(0, 200, 255),
+    aim_acc   = Color3.fromRGB(70, 139, 255),
+    nc_acc    = Color3.fromRGB(170, 110, 255),
+    bind_acc  = Color3.fromRGB(255, 170, 60),
+    creator   = Color3.fromRGB(190, 200, 220),
 }
-local WIDTH, HEIGHT = 400, 660
+local WIDTH, HEIGHT = 420, 680
 
 local function buildGui()
     table.clear(state.bindButtons)
@@ -869,8 +887,31 @@ local function buildGui()
     state.panelScale = panelScale
 
     local function round(obj, radius) make("UICorner", obj, {CornerRadius = UDim.new(0, radius)}) end
-    local function border(obj) make("UIStroke", obj, {Color = C.border, Thickness = 1}) end
-    round(panel, 14); border(panel)
+    local function border(obj, color, transparency)
+        make("UIStroke", obj, {Color = color or C.border, Thickness = 1, Transparency = transparency or 0.3})
+    end
+    round(panel, 16); border(panel, C.border, 0.25)
+    make("UIGradient", panel, {
+        Rotation = 90,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, C.panel_top),
+            ColorSequenceKeypoint.new(1, C.panel),
+        }),
+    })
+
+    -- тень внутри panel
+    make("ImageLabel", panel, {
+        Name = "Shadow",
+        Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(WIDTH + 60, HEIGHT + 60),
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://6014261993",
+        ImageColor3 = Color3.new(0, 0, 0),
+        ImageTransparency = 0.45,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = Rect.new(49, 49, 450, 450),
+        ZIndex = 0,
+    })
 
     local function label(parent, content, x, y, w, h, size, color, bold)
         return make("TextLabel", parent, {
@@ -883,35 +924,57 @@ local function buildGui()
         })
     end
 
-    local dragGrip = make("TextButton", panel, {
-        Name = "DragGrip", Text = "CHILE PROJECT", AutoButtonColor = false,
-        Font = Enum.Font.GothamBold, TextSize = 17, TextColor3 = C.text,
-        TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(16, 5), Size = UDim2.fromOffset(260, 36), ZIndex = 22
+    -- шапка: dragGrip на всю ширину
+    local header = make("Frame", panel, {
+        Name = "Header", Size = UDim2.fromOffset(WIDTH, 46),
+        BackgroundTransparency = 1, Active = true, ZIndex = 21,
+    })
+    local dragGrip = make("TextButton", header, {
+        Name = "DragGrip", Text = "", AutoButtonColor = false,
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(WIDTH, 46), ZIndex = 21,
+    })
+    local title = make("TextLabel", header, {
+        Text = "CHILE PROJECT", Font = Enum.Font.GothamBold, TextSize = 19,
+        TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(18, 2),
+        Size = UDim2.fromOffset(260, 26), ZIndex = 22,
+    })
+    make("UIGradient", title, {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, C.accent),
+            ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+        }),
+    })
+    make("TextLabel", header, {
+        BackgroundTransparency = 1, Text = "ESP • SilentAIM • NoClip",
+        Position = UDim2.fromOffset(18, 26), Size = UDim2.fromOffset(260, 16),
+        Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.muted,
+        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 22,
     })
 
-    local close = make("TextButton", panel, {
+    local close = make("TextButton", header, {
         Text = "×", AutoButtonColor = false, Font = Enum.Font.GothamMedium,
         TextSize = 24, TextColor3 = C.muted, BackgroundColor3 = C.card,
-        BorderSizePixel = 0, Position = UDim2.fromOffset(354, 8),
+        BorderSizePixel = 0, Position = UDim2.fromOffset(WIDTH - 46, 8),
         Size = UDim2.fromOffset(33, 30), ZIndex = 23
     })
-    round(close, 8)
+    round(close, 8); border(close, C.border, 0.4)
 
     local tabBar = make("Frame", panel, {
-        Position = UDim2.fromOffset(12, 42),
-        Size = UDim2.fromOffset(WIDTH - 24, 34),
+        Position = UDim2.fromOffset(12, 50),
+        Size = UDim2.fromOffset(WIDTH - 24, 36),
         BackgroundTransparency = 1, ZIndex = 21
     })
 
     local function makeTab(name, x, width)
         local btn = make("TextButton", tabBar, {
-            Text = name, AutoButtonColor = false, Font = Enum.Font.GothamMedium,
+            Text = name, AutoButtonColor = false, Font = Enum.Font.GothamBold,
             TextSize = 13, TextColor3 = C.muted, BackgroundColor3 = C.card,
             BorderSizePixel = 0, Position = UDim2.fromOffset(x, 0),
-            Size = UDim2.fromOffset(width, 34), ZIndex = 22
+            Size = UDim2.fromOffset(width, 36), ZIndex = 22
         })
-        round(btn, 8); border(btn)
+        round(btn, 9); border(btn, C.border, 0.4)
         return btn
     end
 
@@ -924,21 +987,27 @@ local function buildGui()
     local creatorLabel = make("TextLabel", panel, {
         Name = "CreatorLabel",
         BackgroundTransparency = 1,
-        Text = "Создатель — https://t.me/Gde_Chile",
-        Position = UDim2.fromOffset(12, HEIGHT - 28),
-        Size = UDim2.fromOffset(WIDTH - 24, 20),
+        Text = "🔗  Создатель — https://t.me/Gde_Chile",
+        Position = UDim2.fromOffset(12, HEIGHT - 30),
+        Size = UDim2.fromOffset(WIDTH - 24, 22),
         Font = Enum.Font.GothamMedium,
         TextSize = 12,
-        TextColor3 = C.muted,
+        TextColor3 = C.creator,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Center,
         ZIndex = 22
     })
+    make("Frame", panel, {
+        Position = UDim2.fromOffset(18, HEIGHT - 38),
+        Size = UDim2.fromOffset(WIDTH - 36, 1),
+        BackgroundColor3 = C.border, BackgroundTransparency = 0.5,
+        BorderSizePixel = 0, ZIndex = 22,
+    })
 
     local function makeScroll(contentHeight)
         return make("ScrollingFrame", panel, {
-            Position = UDim2.fromOffset(12, 82),
-            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 120),
+            Position = UDim2.fromOffset(12, 92),
+            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 132),
             BackgroundTransparency = 1, BorderSizePixel = 0,
             ScrollBarThickness = 4, ScrollBarImageColor3 = C.border,
             CanvasSize = UDim2.fromOffset(0, contentHeight),
@@ -952,34 +1021,52 @@ local function buildGui()
     state.scrollESP = scrollESP
     state.scrollCombo = scrollCombo
 
-    local function card(parent, y, height)
+    local function card(parent, y, height, accent)
         local row = make("Frame", parent, {
             Position = UDim2.fromOffset(0, y),
             Size = UDim2.fromOffset(WIDTH - 24, height),
             BackgroundColor3 = C.card, BorderSizePixel = 0,
             ClipsDescendants = false, ZIndex = 21
         })
-        round(row, 9)
+        round(row, 10); border(row, C.border, 0.45)
+        make("UIGradient", row, {
+            Rotation = 90,
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, C.card_top),
+                ColorSequenceKeypoint.new(1, C.card),
+            }),
+        })
+        if accent then
+            local stripe = make("Frame", row, {
+                Size = UDim2.fromOffset(4, height - 12),
+                Position = UDim2.fromOffset(6, 6),
+                BackgroundColor3 = accent, BorderSizePixel = 0, ZIndex = 24,
+            })
+            round(stripe, 2)
+        end
         return row
     end
 
     local function makeSwitch(row, y, initial, changed)
         local switch = make("TextButton", row, {
-            Position = UDim2.fromOffset(324, y), Size = UDim2.fromOffset(44, 24),
+            Position = UDim2.fromOffset(340, y), Size = UDim2.fromOffset(48, 26),
             BackgroundColor3 = C.off, BorderSizePixel = 0, Text = "",
             AutoButtonColor = false, ZIndex = 23
         })
-        round(switch, 12)
+        round(switch, 13)
+        border(switch, C.border, 0.35)
         local knob = make("Frame", switch, {
-            Size = UDim2.fromOffset(18, 18), BackgroundColor3 = C.text,
+            Size = UDim2.fromOffset(20, 20), BackgroundColor3 = C.text,
             BorderSizePixel = 0, ZIndex = 24, Active = false
         })
-        round(knob, 9)
+        round(knob, 10)
+        make("UIStroke", knob, { Color = Color3.fromRGB(0, 0, 0), Thickness = 1, Transparency = 0.6 })
         local current = initial
         local function set(value)
             current = value
             switch.BackgroundColor3 = value and C.accent or C.off
-            knob.Position = UDim2.fromOffset(value and 23 or 3, 3)
+            knob.Position = UDim2.fromOffset(value and 25 or 3, 3)
+            knob.BackgroundColor3 = value and Color3.new(1, 1, 1) or C.text
         end
         set(initial)
         connect(switch.Activated, function()
@@ -991,10 +1078,14 @@ local function buildGui()
     end
 
     local function makeSlider(row, y, initial, minV, maxV, integer, fmt, changed)
-        local valueLabel = label(row, fmt(initial), 326, y, 42, 25, 12, C.text)
-        valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+        local valueLabel = make("TextLabel", row, {
+            BackgroundTransparency = 1, Text = fmt(initial),
+            Position = UDim2.fromOffset(340, y), Size = UDim2.fromOffset(48, 25),
+            Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text,
+            TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 25,
+        })
         local slider = make("TextButton", row, {
-            Position = UDim2.fromOffset(120, y - 1), Size = UDim2.fromOffset(197, 26),
+            Position = UDim2.fromOffset(130, y - 1), Size = UDim2.fromOffset(200, 26),
             BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
             ZIndex = 23, Active = true
         })
@@ -1008,12 +1099,19 @@ local function buildGui()
             BorderSizePixel = 0, ZIndex = 24
         })
         round(fill, 3)
+        make("UIGradient", fill, {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, C.accent),
+                ColorSequenceKeypoint.new(1, C.accent2),
+            }),
+        })
         local thumb = make("Frame", bar, {
-            Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.text,
             BorderSizePixel = 0, ZIndex = 25
         })
-        round(thumb, 6)
+        round(thumb, 7)
+        make("UIStroke", thumb, { Color = Color3.fromRGB(0, 0, 0), Thickness = 1, Transparency = 0.5 })
         local current = initial
         local function visual(value)
             local t = (value - minV) / (maxV - minV)
@@ -1052,43 +1150,43 @@ local function buildGui()
         refresh()
     end
 
-    local master = card(scrollESP, 0, 43)
-    label(master, "Включить ESP", 12, 0, 240, 43, 14, C.text, true)
-    state.setMasterSwitch = makeSwitch(master, 9, S.enabled, setEnabled)
+    local master = card(scrollESP, 0, 46, C.esp_acc)
+    label(master, "Включить ESP", 18, 0, 240, 46, 14, C.text, true)
+    state.setMasterSwitch = makeSwitch(master, 10, S.enabled, setEnabled)
 
     local function makeComponent(parent, name, y, settings)
-        local row = card(parent, y, 67)
-        label(row, name, 12, 1, 260, 30, 14, C.text, true)
-        makeSwitch(row, 5, settings.enabled, function(value)
+        local row = card(parent, y, 70, C.esp_acc)
+        label(row, name, 18, 2, 260, 30, 14, C.text, true)
+        makeSwitch(row, 4, settings.enabled, function(value)
             settings.enabled = value
             refresh()
         end)
-        label(row, "Прозрачность", 12, 36, 110, 25, 12, C.muted)
-        makeSlider(row, 36, settings.transparency, 0, 1, false,
+        label(row, "Прозрачность", 18, 38, 110, 25, 12, C.muted)
+        makeSlider(row, 38, settings.transparency, 0, 1, false,
             function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
             function(v) settings.transparency = v end)
     end
 
-    makeComponent(scrollESP, "Скелет", 50, S.skeleton)
-    makeComponent(scrollESP, "Обводка головы", 124, S.head)
-    makeComponent(scrollESP, "Направление взгляда", 198, S.direction)
+    makeComponent(scrollESP, "Скелет", 54, S.skeleton)
+    makeComponent(scrollESP, "Обводка головы", 132, S.head)
+    makeComponent(scrollESP, "Направление взгляда", 210, S.direction)
 
-    local noclipRow = card(scrollESP, 272, 47)
-    label(noclipRow, "Проход сквозь стены", 12, 0, 250, 47, 14, C.text, true)
-    state.noclipSwitch = makeSwitch(noclipRow, 12, S.noclip, function(value)
+    local noclipRow = card(scrollESP, 288, 48, C.nc_acc)
+    label(noclipRow, "Проход сквозь стены", 18, 0, 250, 48, 14, C.text, true)
+    state.noclipSwitch = makeSwitch(noclipRow, 11, S.noclip, function(value)
         setNoclip(value)
     end)
 
     local function makeBind(parent, title, y, field)
-        local row = card(parent, y, 42)
-        label(row, title, 12, 0, 200, 42, 13, C.text, true)
+        local row = card(parent, y, 44, C.bind_acc)
+        label(row, title, 18, 0, 200, 44, 13, C.text, true)
         local button = make("TextButton", row, {
-            Position = UDim2.fromOffset(220, 7), Size = UDim2.fromOffset(126, 28),
+            Position = UDim2.fromOffset(220, 8), Size = UDim2.fromOffset(150, 28),
             Text = keyName(S[field]), TextSize = 12, TextColor3 = C.text,
-            Font = Enum.Font.GothamMedium, BackgroundColor3 = C.panel,
-            AutoButtonColor = true, BorderSizePixel = 0, ZIndex = 23
+            Font = Enum.Font.GothamBold, BackgroundColor3 = C.bind_bg,
+            AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 23
         })
-        round(button, 6); border(button)
+        round(button, 8); border(button, C.bind_bd, 0.3)
         state.bindButtons[field] = button
         connect(button.Activated, function()
             state.binding = (state.binding == field) and nil or field
@@ -1096,19 +1194,19 @@ local function buildGui()
         end)
     end
 
-    makeBind(scrollESP, "Клавиша Noclip", 327, "noclipKey")
-    makeBind(scrollESP, "Клавиша меню", 375, "menuKey")
-    makeBind(scrollESP, "Клавиша ESP", 423, "espKey")
+    makeBind(scrollESP, "Клавиша Noclip", 344, "noclipKey")
+    makeBind(scrollESP, "Клавиша меню", 394, "menuKey")
+    makeBind(scrollESP, "Клавиша ESP", 444, "espKey")
 
-    local aimCard = card(scrollCombo, 0, 270)
-    label(aimCard, "SilentAIM (Camera)", 12, 1, 240, 30, 14, C.text, true)
-    makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
+    local aimCard = card(scrollCombo, 0, 274, C.aim_acc)
+    label(aimCard, "SilentAIM (Camera)", 18, 2, 240, 30, 14, C.text, true)
+    makeSwitch(aimCard, 4, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
         if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil end
     end)
-    label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
-    makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
+    label(aimCard, "FOV (px)", 18, 40, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 40, S.silentaim.fov, 20, 600, true,
         function(v) return tostring(math.floor(v + 0.5)) end,
         function(v)
             S.silentaim.fov = v
@@ -1116,40 +1214,40 @@ local function buildGui()
             if S.silentaim.enabled then updateFovVisual() end
         end)
 
-    label(aimCard, "Жёсткость", 12, 70, 100, 25, 12, C.muted)
-    makeSlider(aimCard, 70, S.silentaim.spreadCompensation, 0, 1, false,
+    label(aimCard, "Жёсткость", 18, 72, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 72, S.silentaim.spreadCompensation, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v) S.silentaim.spreadCompensation = v end)
 
-    label(aimCard, "Держать после клика", 12, 102, 180, 25, 12, C.muted)
-    makeSlider(aimCard, 102, S.silentaim.holdOnReleaseMs, 0, 200, true,
+    label(aimCard, "Держать после клика", 18, 104, 180, 25, 12, C.muted)
+    makeSlider(aimCard, 104, S.silentaim.holdOnReleaseMs, 0, 200, true,
         function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
         function(v) S.silentaim.holdOnReleaseMs = v end)
 
-    label(aimCard, "Убрать отдачу", 12, 134, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 135, S.silentaim.noRecoil, function(value)
+    label(aimCard, "Убрать отдачу", 18, 136, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 137, S.silentaim.noRecoil, function(value)
         S.silentaim.noRecoil = value
     end)
 
-    label(aimCard, "Авто-упреждение", 12, 166, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 167, S.silentaim.autoLead, function(value)
+    label(aimCard, "Авто-упреждение", 18, 168, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 169, S.silentaim.autoLead, function(value)
         S.silentaim.autoLead = value
     end)
 
-    label(aimCard, "Прозрачность FOV", 12, 198, 130, 25, 12, C.muted)
-    makeSlider(aimCard, 198, S.silentaim.transparency, 0, 1, false,
+    label(aimCard, "Прозрачность FOV", 18, 200, 130, 25, 12, C.muted)
+    makeSlider(aimCard, 200, S.silentaim.transparency, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v)
             S.silentaim.transparency = v
             if state.fovStroke then state.fovStroke.Transparency = v end
         end)
-    label(aimCard, "Показывать круг FOV", 12, 230, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 231, S.silentaim.showFov, function(value)
+    label(aimCard, "Показывать круг FOV", 18, 232, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 233, S.silentaim.showFov, function(value)
         S.silentaim.showFov = value
         updateFovVisual()
     end)
 
-    makeBind(scrollCombo, "Клавиша SilentAIM", 278, "aimKey")
+    makeBind(scrollCombo, "Клавиша SilentAIM", 282, "aimKey")
 
     local function refreshTabs()
         tabESP.TextColor3 = state.activeTab == "ESP" and C.text or C.muted
@@ -1228,7 +1326,7 @@ local function buildGui()
     end)
 end
 
--- input
+-- input (не тронут)
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
         aimHold = true
@@ -1279,7 +1377,7 @@ connect(U.InputEnded, function(input)
     end
 end)
 
--- SilentAIM tick
+-- SilentAIM tick (не тронут)
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
     local cam = workspace.CurrentCamera
@@ -1321,7 +1419,7 @@ connect(R.RenderStepped, function()
     if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap
+-- Heartbeat second-pass snap (не тронут)
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
@@ -1332,7 +1430,7 @@ connect(R.Heartbeat, function()
     cam.CFrame = CFrame.lookAt(cam.CFrame.Position, lastAimPoint)
 end)
 
--- ESP render (каждый 2-й кадр)
+-- ESP render (не тронут)
 connect(R.RenderStepped, function()
     if not S.enabled then return end
     frameCount = frameCount + 1
@@ -1357,7 +1455,7 @@ connect(R.RenderStepped, function()
     end
 end)
 
--- FOV visual (20 Гц)
+-- FOV visual (не тронут)
 connect(R.RenderStepped, function()
     local now = tick()
     if now - lastFovUpdate < 0.05 then return end
@@ -1365,7 +1463,7 @@ connect(R.RenderStepped, function()
     updateFovVisual()
 end)
 
--- NOCLIP — только CanCollide, многофазно
+-- NOCLIP (не тронут)
 local function noclipApplyPhase()
     if not S.noclip then return end
     local char = LP.Character
@@ -1377,7 +1475,7 @@ connect(R.Stepped, noclipApplyPhase)
 connect(R.Heartbeat, noclipApplyPhase)
 connect(R.RenderStepped, noclipApplyPhase)
 
--- auto heal
+-- auto heal (не тронут)
 local function resetTransient()
     aiming = false
     aimHold = false
