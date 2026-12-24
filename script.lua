@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_FarFix.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_GrenadeBlock.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -46,6 +46,7 @@ local aiming = false
 local aimHold = false
 local aimPart = nil
 local releaseDeadline = 0
+local silentBlocked = false   -- блокировка при гранате в руках
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -366,7 +367,113 @@ local function renderHead(cam, data)
     end
 end
 
--- SILENT AIM
+-- ══════════════════════════════════════════════════════════════════════════
+--  GRENADE DETECTION / SILENT AIM BLOCK
+-- ══════════════════════════════════════════════════════════════════════════
+
+local GRENADE_PATTERNS = {
+    "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
+    "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact"
+}
+
+local function isGrenadeTool(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+    local name = string.lower(tool.Name)
+    for _, pattern in ipairs(GRENADE_PATTERNS) do
+        if string.find(name, pattern, 1, true) then
+            return true
+        end
+    end
+    -- also check attributes like ToolType / GrenadeType
+    for _, attr in ipairs({"ToolType", "Type", "Class", "Category"}) do
+        local v = tool:GetAttribute(attr)
+        if type(v) == "string" then
+            local lv = string.lower(v)
+            for _, pattern in ipairs(GRENADE_PATTERNS) do
+                if string.find(lv, pattern, 1, true) then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function checkGrenade()
+    local char = LP.Character
+    local blocked = false
+    if char then
+        for _, child in ipairs(char:GetChildren()) do
+            if child:IsA("Tool") and isGrenadeTool(child) then
+                blocked = true
+                break
+            end
+        end
+        -- also check any nested tool under accessories (rare)
+        if not blocked then
+            for _, d in ipairs(char:GetDescendants()) do
+                if d:IsA("Tool") and isGrenadeTool(d) then
+                    blocked = true
+                    break
+                end
+            end
+        end
+    end
+    silentBlocked = blocked
+    if blocked then
+        -- immediately stop any active aim
+        aiming = false
+        aimHold = false
+        aimPart = nil
+        releaseDeadline = 0
+    end
+end
+
+-- Track character children changes
+local charConnections = {}
+local function bindCharacter(char)
+    for _, c in ipairs(charConnections) do c:Disconnect() end
+    table.clear(charConnections)
+    if not char then return end
+    table.insert(charConnections, char.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") then
+            checkGrenade()
+            -- if grenade just equipped - stop aiming immediately
+            if silentBlocked then
+                aiming = false
+                aimHold = false
+                aimPart = nil
+                releaseDeadline = 0
+            end
+        end
+    end))
+    table.insert(charConnections, char.ChildRemoved:Connect(function(child)
+        if child:IsA("Tool") then
+            task.defer(checkGrenade)
+        end
+    end))
+    checkGrenade()
+end
+
+LP.CharacterAdded:Connect(function(char)
+    task.wait(0.2)
+    bindCharacter(char)
+end)
+
+if LP.Character then
+    bindCharacter(LP.Character)
+end
+
+-- watchdog: check grenade state every 0.1s (в случае если инструмент не пересоздается, а меняется Equipment)
+task.spawn(function()
+    while running do
+        task.wait(0.1)
+        checkGrenade()
+    end
+end)
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  SILENT AIM CORE
+-- ══════════════════════════════════════════════════════════════════════════
+
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local part = m:FindFirstChild(S.silentaim.bone)
@@ -408,28 +515,24 @@ local function findBestTarget()
     return best, bestDist
 end
 
--- Lead compensation: predict next frame position of the head
 local function predictedPos(target)
     if not target or not target.Parent then return nil end
     local lead = S.silentaim.lead or 0
     if lead <= 0 then return target.Position end
     local vel = target.AssemblyLinearVelocity
     if not vel or vel.Magnitude < 0.5 then return target.Position end
-    -- lead time: one render frame + ping tolerance (~60ms default)
     local lt = 1 / 60 + 0.04
     return target.Position + vel * lt * lead
 end
 
--- Один origin на кадр: сохраняется и переиспользуется для всех снапов
 local frameOrigin = nil
 
 local function applyCamera(target)
+    if silentBlocked then return end
     if not target or not target.Parent then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    if not frameOrigin then
-        frameOrigin = cam.CFrame.Position
-    end
+    if not frameOrigin then frameOrigin = cam.CFrame.Position end
     local aimPos = predictedPos(target) or target.Position
     local goal = CFrame.lookAt(frameOrigin, aimPos)
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
@@ -441,6 +544,7 @@ local function applyCamera(target)
 end
 
 local function startAim()
+    if silentBlocked then return end
     if not S.silentaim.enabled then return end
     local target = findBestTarget()
     if not target then return end
@@ -460,7 +564,7 @@ end
 
 local function updateFovVisual()
     if not state.fovFrame or not state.fovFrame.Parent then return end
-    if S.silentaim.showFov and S.silentaim.enabled then
+    if S.silentaim.showFov and S.silentaim.enabled and not silentBlocked then
         state.fovFrame.Visible = true
         state.fovFrame.Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2)
         if state.fovStroke then state.fovStroke.Transparency = S.silentaim.transparency end
@@ -483,6 +587,10 @@ local function refreshBinds()
         end
     end
 end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  MENU
+-- ══════════════════════════════════════════════════════════════════════════
 
 local C = {
     panel  = Color3.fromRGB(19, 24, 32),
@@ -891,7 +999,7 @@ end
 
 -- input
 connect(U.InputBegan, function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
         aimHold = true
         frameOrigin = nil
         startAim()
@@ -940,7 +1048,7 @@ end)
 
 -- SilentAIM tick
 connect(R.RenderStepped, function()
-    if not S.silentaim.enabled then return end
+    if not S.silentaim.enabled or silentBlocked then return end
     if aimHold then
         local target = findBestTarget()
         if target then
@@ -964,12 +1072,12 @@ connect(R.RenderStepped, function()
             if aimPart and aimPart.Parent then applyCamera(aimPart) end
         end
     end
-    -- reset origin for next frame after snap cycle
     if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap with same origin for far-distance accuracy
+-- Heartbeat second-pass snap
 connect(R.Heartbeat, function()
+    if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
     if not aimPart or not aimPart.Parent then return end
     local cam = workspace.CurrentCamera
@@ -1032,9 +1140,10 @@ local function rebuild()
     buildGui()
 end
 
-LP.CharacterAdded:Connect(function()
+LP.CharacterAdded:Connect(function(char)
     task.wait(0.2)
     resetTransient()
+    bindCharacter(char)
     if not state.gui or not state.gui.Parent then rebuild() end
 end)
 LP.CharacterRemoving:Connect(function() resetTransient() end)
