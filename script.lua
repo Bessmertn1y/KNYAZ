@@ -1,4 +1,4 @@
--- language: Luau, file: CHILE_PROJECT_Noclip.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: CHILE_PROJECT_Noclip_NoAutoWalk.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -51,9 +51,16 @@ local releaseDeadline = 0
 local silentBlocked = false
 local preSnapCF = nil
 
+-- noclip state
 local noclipOriginal = {}
 local noclipApplied = {}
+local noclipChar = nil
+local noclipCharDescConn = nil
+local noclipChildConn = nil
+local noclipRootPart = nil
+local noclipRootOrig = nil
 
+-- кэши / тайминги
 local frameCount = 0
 local lastRefresh = 0
 local lastBuildIndex = 0
@@ -474,7 +481,7 @@ local function renderHead(cam, data)
 end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  NOCLIP
+--  NOCLIP — только CanCollide, без вмешательства в WalkSpeed/State/Velocity
 -- ══════════════════════════════════════════════════════════════════════════
 local function applyNoclipToPart(part)
     if not part or not part:IsA("BasePart") then return end
@@ -490,7 +497,9 @@ end
 local function applyNoclipToCharacter(char)
     if not char then return end
     for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") then applyNoclipToPart(d) end
+        if d:IsA("BasePart") then
+            applyNoclipToPart(d)
+        end
     end
 end
 
@@ -501,8 +510,15 @@ local function restoreNoclip()
             part.CanCollide = orig ~= nil and orig or true
         end
     end
+    if noclipRootPart and noclipRootPart.Parent and noclipRootOrig then
+        pcall(function()
+            noclipRootPart.Anchored = noclipRootOrig.Anchored
+        end)
+    end
     table.clear(noclipApplied)
     table.clear(noclipOriginal)
+    noclipRootPart = nil
+    noclipRootOrig = nil
 end
 
 local function setNoclip(value)
@@ -511,6 +527,16 @@ local function setNoclip(value)
     if value then
         local char = LP.Character
         if char then applyNoclipToCharacter(char) end
+        if noclipChar then
+            if noclipCharDescConn then noclipCharDescConn:Disconnect() end
+            if noclipChildConn then noclipChildConn:Disconnect() end
+            noclipCharDescConn = noclipChar.DescendantAdded:Connect(function(d)
+                if S.noclip and d:IsA("BasePart") then applyNoclipToPart(d) end
+            end)
+            noclipChildConn = noclipChar.ChildAdded:Connect(function(c)
+                if S.noclip and c:IsA("BasePart") then applyNoclipToPart(c) end
+            end)
+        end
     else
         restoreNoclip()
     end
@@ -520,16 +546,20 @@ local function toggleNoclip()
     setNoclip(not S.noclip)
 end
 
-local noclipCharConn = nil
 local function bindNoclipCharacter(char)
-    if noclipCharConn then
-        noclipCharConn:Disconnect()
-        noclipCharConn = nil
-    end
+    if noclipCharDescConn then noclipCharDescConn:Disconnect(); noclipCharDescConn = nil end
+    if noclipChildConn then noclipChildConn:Disconnect(); noclipChildConn = nil end
+    noclipChar = char
     if not char then return end
-    noclipCharConn = char.DescendantAdded:Connect(function(d)
+    noclipCharDescConn = char.DescendantAdded:Connect(function(d)
         if S.noclip and d:IsA("BasePart") then applyNoclipToPart(d) end
     end)
+    noclipChildConn = char.ChildAdded:Connect(function(c)
+        if S.noclip and c:IsA("BasePart") then applyNoclipToPart(c) end
+    end)
+    if S.noclip then
+        task.defer(function() applyNoclipToCharacter(char) end)
+    end
 end
 
 -- BLOCK ITEMS
@@ -1335,19 +1365,17 @@ connect(R.RenderStepped, function()
     updateFovVisual()
 end)
 
--- NOCLIP tick
-connect(R.RenderStepped, function()
+-- NOCLIP — только CanCollide, многофазно
+local function noclipApplyPhase()
     if not S.noclip then return end
     local char = LP.Character
     if not char then return end
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") and d.CanCollide then
-            if noclipOriginal[d] == nil then noclipOriginal[d] = true end
-            d.CanCollide = false
-            noclipApplied[d] = true
-        end
-    end
-end)
+    applyNoclipToCharacter(char)
+end
+
+connect(R.Stepped, noclipApplyPhase)
+connect(R.Heartbeat, noclipApplyPhase)
+connect(R.RenderStepped, noclipApplyPhase)
 
 -- auto heal
 local function resetTransient()
