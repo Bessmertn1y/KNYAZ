@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_CenterHead.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_Base_FOV_Medkit.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -47,6 +47,7 @@ local aimHold = false
 local aimPart = nil
 local releaseDeadline = 0
 local silentBlocked = false
+local preSnapCF = nil
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -365,40 +366,55 @@ local function renderHead(cam, data)
     end
 end
 
--- GRENADE DETECTION
-local GRENADE_PATTERNS = {
+-- ══════════════════════════════════════════════════════════════════════════
+--  BLOCK ITEMS: grenades + medical (Повязка / Жгут / Аптечка первой помощи)
+-- ══════════════════════════════════════════════════════════════════════════
+local BLOCK_PATTERNS = {
+    -- grenades
     "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
-    "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact"
+    "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact",
+    "semtex", "cluster", "thermite",
+    -- medical (RU + EN)
+    "повязка", "жгут", "аптечка", "аптечк", "бинт", "медиц", "медпакет",
+    "bandage", "tourniquet", "medkit", "med kit", "first aid", "firstaid",
+    "heal", "health", "painkiller", "medicine"
 }
 
-local function isGrenadeTool(tool)
+local function isBlockedTool(tool)
     if not tool or not tool:IsA("Tool") then return false end
     local name = string.lower(tool.Name)
-    for _, pattern in ipairs(GRENADE_PATTERNS) do
+    for _, pattern in ipairs(BLOCK_PATTERNS) do
         if string.find(name, pattern, 1, true) then return true end
     end
-    for _, attr in ipairs({"ToolType", "Type", "Class", "Category"}) do
+    for _, attr in ipairs({"ToolType", "Type", "Class", "Category", "Kind", "ItemType"}) do
         local v = tool:GetAttribute(attr)
         if type(v) == "string" then
             local lv = string.lower(v)
-            for _, pattern in ipairs(GRENADE_PATTERNS) do
+            for _, pattern in ipairs(BLOCK_PATTERNS) do
                 if string.find(lv, pattern, 1, true) then return true end
             end
+        end
+    end
+    local tip = tool:FindFirstChild("ToolTip")
+    if tip and tip:IsA("StringValue") and type(tip.Value) == "string" then
+        local lv = string.lower(tip.Value)
+        for _, pattern in ipairs(BLOCK_PATTERNS) do
+            if string.find(lv, pattern, 1, true) then return true end
         end
     end
     return false
 end
 
-local function checkGrenade()
+local function checkBlocked()
     local char = LP.Character
     local blocked = false
     if char then
         for _, child in ipairs(char:GetChildren()) do
-            if child:IsA("Tool") and isGrenadeTool(child) then blocked = true break end
+            if child:IsA("Tool") and isBlockedTool(child) then blocked = true break end
         end
         if not blocked then
             for _, d in ipairs(char:GetDescendants()) do
-                if d:IsA("Tool") and isGrenadeTool(d) then blocked = true break end
+                if d:IsA("Tool") and isBlockedTool(d) then blocked = true break end
             end
         end
     end
@@ -408,35 +424,45 @@ local function checkGrenade()
     end
 end
 
-local charConnections = {}
+local toolConnections = {}
 local function bindCharacter(char)
     for _, c in ipairs(charConnections) do c:Disconnect() end
     table.clear(charConnections)
     if not char then return end
     table.insert(charConnections, char.ChildAdded:Connect(function(child)
         if child:IsA("Tool") then
-            checkGrenade()
-            if silentBlocked then
-                aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
-            end
+            checkBlocked()
+            -- also bind Activated / Equipped: while in use, block
+            local c1 = child.Activated:Connect(function()
+                if isBlockedTool(child) then
+                    silentBlocked = true
+                    aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
+                end
+            end)
+            local c2 = child.Equipped:Connect(function()
+                task.defer(checkBlocked)
+            end)
+            local c3 = child.Unequipped:Connect(function()
+                task.defer(checkBlocked)
+            end)
+            table.insert(toolConnections, c1)
+            table.insert(toolConnections, c2)
+            table.insert(toolConnections, c3)
         end
     end))
     table.insert(charConnections, char.ChildRemoved:Connect(function(child)
-        if child:IsA("Tool") then task.defer(checkGrenade) end
+        if child:IsA("Tool") then task.defer(checkBlocked) end
     end))
-    checkGrenade()
+    checkBlocked()
 end
 
-LP.CharacterAdded:Connect(function(char)
-    task.wait(0.2)
-    bindCharacter(char)
-end)
+LP.CharacterAdded:Connect(function(char) task.wait(0.2); bindCharacter(char) end)
 if LP.Character then bindCharacter(LP.Character) end
 
 task.spawn(function()
     while running do
         task.wait(0.1)
-        checkGrenade()
+        checkBlocked()
     end
 end)
 
@@ -452,6 +478,27 @@ local function getAimPart(m)
     return nil
 end
 
+-- Strict angular FOV filter: true only if inside the FOV circle relative to preSnapCF
+local function inFov(part, refCF)
+    if not part or not part.Parent then return false end
+    local cam = workspace.CurrentCamera
+    if not cam then return false end
+    refCF = refCF or preSnapCF or cam.CFrame
+    local vp = cam.ViewportSize
+    local toTarget = part.Position - refCF.Position
+    if toTarget.Magnitude < 0.1 then return true end
+    local dir = toTarget.Unit
+    local look = refCF.LookVector
+    local dot = math.clamp(dir:Dot(look), -1, 1)
+    local angle = math.acos(dot)
+    local vFovRad = math.rad(cam.FieldOfView)
+    local tanHalfV = math.tan(vFovRad / 2)
+    local halfH = math.max(vp.Y, 1) / 2
+    local targetTan = (S.silentaim.fov / halfH) * tanHalfV
+    local targetAngle = math.atan(targetTan)
+    return angle <= targetAngle
+end
+
 local function findBestTarget()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
@@ -459,6 +506,7 @@ local function findBestTarget()
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
     local fov = S.silentaim.fov
     local index = buildIndex()
+    local ref = preSnapCF or cam.CFrame
     local best, bestDist = nil, math.huge
     for h in pairs(tracked) do
         if h and h.Parent then
@@ -467,7 +515,7 @@ local function findBestTarget()
                 local owner = findOwner(m, h, index)
                 if owner ~= LP and not isAlly(owner) then
                     local part = getAimPart(m)
-                    if part then
+                    if part and inFov(part, ref) then
                         local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                         if onScreen and sp.Z > 0 then
                             local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
@@ -482,7 +530,6 @@ local function findBestTarget()
     return best, bestDist
 end
 
--- Точная точка прицеливания: центр Head (совпадает с центром круга ESP)
 local function aimPoint(target)
     if not target or not target.Parent then return nil end
     if S.silentaim.lead and S.silentaim.lead > 0 then
@@ -516,6 +563,9 @@ end
 local function startAim()
     if silentBlocked then return end
     if not S.silentaim.enabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    preSnapCF = cam.CFrame
     local target = findBestTarget()
     if not target then return end
     aimPart = target
@@ -527,6 +577,7 @@ end
 local function stopAim()
     aiming = false
     frameOrigin = nil
+    preSnapCF = nil
     if S.silentaim.holdOnReleaseMs > 0 then
         releaseDeadline = tick() + S.silentaim.holdOnReleaseMs / 1000
     end
@@ -558,7 +609,7 @@ local function refreshBinds()
     end
 end
 
--- MENU (обновленная карточка Combo с "Упреждение" по умолчанию 0)
+-- MENU
 local C = {
     panel  = Color3.fromRGB(19, 24, 32),
     card   = Color3.fromRGB(29, 36, 47),
@@ -826,7 +877,7 @@ local function buildGui()
     makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
-        if not value then aiming = false; releaseDeadline = 0 end
+        if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil end
     end)
     label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
     makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
@@ -1016,27 +1067,33 @@ end)
 -- SilentAIM tick
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
     if aimHold then
+        -- обновляем preSnapCF каждый кадр — FOV проверяется относительно реальной камеры до снапа
+        preSnapCF = cam.CFrame
         local target = findBestTarget()
         if target then
             aimPart = target
             aiming = true
             applyCamera(target)
             if S.silentaim.noRecoil then
-                local cam = workspace.CurrentCamera
-                if cam and frameOrigin then
-                    local ap = aimPoint(target)
-                    if ap then
-                        cam.CFrame = CFrame.lookAt(frameOrigin, ap)
-                    end
+                local ap = aimPoint(target)
+                if ap then
+                    cam.CFrame = CFrame.lookAt(frameOrigin or cam.CFrame.Position, ap)
                 end
             end
+        else
+            -- цель вышла за FOV — отпускаем
+            aiming = false
+            aimPart = nil
         end
     elseif aiming and releaseDeadline > 0 then
         if tick() >= releaseDeadline then
             releaseDeadline = 0
             aiming = false
             frameOrigin = nil
+            preSnapCF = nil
         else
             if aimPart and aimPart.Parent then applyCamera(aimPart) end
         end
@@ -1044,17 +1101,16 @@ connect(R.RenderStepped, function()
     if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap (same aim point — center of Head)
+-- Heartbeat second-pass snap
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
     if not aimPart or not aimPart.Parent then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    local origin = cam.CFrame.Position
     local ap = aimPoint(aimPart)
     if ap then
-        cam.CFrame = CFrame.lookAt(origin, ap)
+        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, ap)
     end
 end)
 
@@ -1086,6 +1142,7 @@ local function resetTransient()
     aimPart = nil
     releaseDeadline = 0
     frameOrigin = nil
+    preSnapCF = nil
     clear()
     table.clear(tracked)
     for _, x in ipairs(workspace:GetDescendants()) do
