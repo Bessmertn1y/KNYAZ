@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_CenterHead.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_FovLock.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -47,6 +47,10 @@ local aimHold = false
 local aimPart = nil
 local releaseDeadline = 0
 local silentBlocked = false
+
+-- FOV-lock: камера на момент старта захвата
+local aimStartCF = nil
+local frameOrigin = nil
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -365,19 +369,15 @@ local function renderHead(cam, data)
     end
 end
 
--- GRENADE DETECTION
-local GRENADE_PATTERNS = {
-    "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
-    "hegrenade", "smoke", "flashbang", "molotov", "incendiary", "impact"
-}
-
+-- GRENADE
+local GRENADE_PATTERNS = {"m67","frag","grenade","mk2","m26","rgd","f1","he grenade","hegrenade","smoke","flashbang","molotov","incendiary","impact"}
 local function isGrenadeTool(tool)
     if not tool or not tool:IsA("Tool") then return false end
     local name = string.lower(tool.Name)
     for _, pattern in ipairs(GRENADE_PATTERNS) do
         if string.find(name, pattern, 1, true) then return true end
     end
-    for _, attr in ipairs({"ToolType", "Type", "Class", "Category"}) do
+    for _, attr in ipairs({"ToolType","Type","Class","Category"}) do
         local v = tool:GetAttribute(attr)
         if type(v) == "string" then
             local lv = string.lower(v)
@@ -388,7 +388,6 @@ local function isGrenadeTool(tool)
     end
     return false
 end
-
 local function checkGrenade()
     local char = LP.Character
     local blocked = false
@@ -403,53 +402,59 @@ local function checkGrenade()
         end
     end
     silentBlocked = blocked
-    if blocked then
-        aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
-    end
+    if blocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0; aimStartCF = nil end
 end
-
 local charConnections = {}
 local function bindCharacter(char)
     for _, c in ipairs(charConnections) do c:Disconnect() end
     table.clear(charConnections)
     if not char then return end
     table.insert(charConnections, char.ChildAdded:Connect(function(child)
-        if child:IsA("Tool") then
-            checkGrenade()
-            if silentBlocked then
-                aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
-            end
-        end
+        if child:IsA("Tool") then checkGrenade(); if silentBlocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0; aimStartCF = nil end end
     end))
     table.insert(charConnections, char.ChildRemoved:Connect(function(child)
         if child:IsA("Tool") then task.defer(checkGrenade) end
     end))
     checkGrenade()
 end
-
-LP.CharacterAdded:Connect(function(char)
-    task.wait(0.2)
-    bindCharacter(char)
-end)
+LP.CharacterAdded:Connect(function(char) task.wait(0.2); bindCharacter(char) end)
 if LP.Character then bindCharacter(LP.Character) end
-
-task.spawn(function()
-    while running do
-        task.wait(0.1)
-        checkGrenade()
-    end
-end)
+task.spawn(function() while running do task.wait(0.1); checkGrenade() end end)
 
 -- SILENT AIM CORE
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local part = m:FindFirstChild(S.silentaim.bone)
     if part and part:IsA("BasePart") then return part end
-    for _, alt in ipairs({"Head", "UpperTorso", "HumanoidRootPart", "Torso"}) do
+    for _, alt in ipairs({"Head","UpperTorso","HumanoidRootPart","Torso"}) do
         local p = m:FindFirstChild(alt)
         if p and p:IsA("BasePart") then return p end
     end
     return nil
+end
+
+local function aimPoint(target)
+    if not target or not target.Parent then return nil end
+    if S.silentaim.lead and S.silentaim.lead > 0 then
+        local vel = target.AssemblyLinearVelocity
+        if vel and vel.Magnitude > 0.5 then
+            return target.Position + vel * (1 / 60 + 0.04) * S.silentaim.lead
+        end
+    end
+    return target.Position
+end
+
+-- FOV check относительно сохранённой aimStartCF (до снапа)
+local function inFov(target)
+    local cam = workspace.CurrentCamera
+    if not cam or not target or not target.Parent then return false end
+    local refCF = aimStartCF or cam.CFrame
+    local vp = cam.ViewportSize
+    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+    local sp, onScreen = cam:WorldToViewportPoint(target.Position)
+    if not onScreen or sp.Z <= 0 then return false end
+    local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
+    return d.Magnitude <= S.silentaim.fov
 end
 
 local function findBestTarget()
@@ -482,20 +487,6 @@ local function findBestTarget()
     return best, bestDist
 end
 
--- Точная точка прицеливания: центр Head (совпадает с центром круга ESP)
-local function aimPoint(target)
-    if not target or not target.Parent then return nil end
-    if S.silentaim.lead and S.silentaim.lead > 0 then
-        local vel = target.AssemblyLinearVelocity
-        if vel and vel.Magnitude > 0.5 then
-            return target.Position + vel * (1 / 60 + 0.04) * S.silentaim.lead
-        end
-    end
-    return target.Position
-end
-
-local frameOrigin = nil
-
 local function applyCamera(target)
     if silentBlocked then return end
     if not target or not target.Parent then return end
@@ -516,17 +507,30 @@ end
 local function startAim()
     if silentBlocked then return end
     if not S.silentaim.enabled then return end
+    -- Фиксируем CFrame камеры на момент нажатия — FOV считается от него.
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    aimStartCF = cam.CFrame
     local target = findBestTarget()
-    if not target then return end
+    if not target then
+        aimStartCF = nil
+        return
+    end
+    -- Проверяем цель в FOV относительно aimStartCF
+    if not inFov(target) then
+        aimStartCF = nil
+        return
+    end
     aimPart = target
     aiming = true
-    frameOrigin = nil
+    frameOrigin = aimStartCF.Position
     applyCamera(target)
 end
 
 local function stopAim()
     aiming = false
     frameOrigin = nil
+    aimStartCF = nil
     if S.silentaim.holdOnReleaseMs > 0 then
         releaseDeadline = tick() + S.silentaim.holdOnReleaseMs / 1000
     end
@@ -558,16 +562,12 @@ local function refreshBinds()
     end
 end
 
--- MENU (обновленная карточка Combo с "Упреждение" по умолчанию 0)
+-- MENU
 local C = {
-    panel  = Color3.fromRGB(19, 24, 32),
-    card   = Color3.fromRGB(29, 36, 47),
-    border = Color3.fromRGB(49, 59, 75),
-    text   = Color3.fromRGB(242, 246, 252),
-    muted  = Color3.fromRGB(168, 180, 198),
-    off    = Color3.fromRGB(64, 75, 91),
-    accent = Color3.fromRGB(70, 139, 255),
-    danger = Color3.fromRGB(255, 113, 113),
+    panel  = Color3.fromRGB(19, 24, 32), card = Color3.fromRGB(29, 36, 47),
+    border = Color3.fromRGB(49, 59, 75), text = Color3.fromRGB(242, 246, 252),
+    muted  = Color3.fromRGB(168, 180, 198), off = Color3.fromRGB(64, 75, 91),
+    accent = Color3.fromRGB(70, 139, 255), danger = Color3.fromRGB(255, 113, 113),
     cyan   = Color3.fromRGB(0, 220, 220)
 }
 local WIDTH, HEIGHT = 400, 640
@@ -641,8 +641,7 @@ local function buildGui()
     round(close, 8)
 
     local tabBar = make("Frame", panel, {
-        Position = UDim2.fromOffset(12, 42),
-        Size = UDim2.fromOffset(WIDTH - 24, 34),
+        Position = UDim2.fromOffset(12, 42), Size = UDim2.fromOffset(WIDTH - 24, 34),
         BackgroundTransparency = 1, ZIndex = 21
     })
 
@@ -682,10 +681,8 @@ local function buildGui()
 
     local function card(parent, y, height)
         local row = make("Frame", parent, {
-            Position = UDim2.fromOffset(0, y),
-            Size = UDim2.fromOffset(WIDTH - 24, height),
-            BackgroundColor3 = C.card, BorderSizePixel = 0,
-            ClipsDescendants = false, ZIndex = 21
+            Position = UDim2.fromOffset(0, y), Size = UDim2.fromOffset(WIDTH - 24, height),
+            BackgroundColor3 = C.card, BorderSizePixel = 0, ClipsDescendants = false, ZIndex = 21
         })
         round(row, 9)
         return row
@@ -694,13 +691,11 @@ local function buildGui()
     local function makeSwitch(row, y, initial, changed)
         local switch = make("TextButton", row, {
             Position = UDim2.fromOffset(324, y), Size = UDim2.fromOffset(44, 24),
-            BackgroundColor3 = C.off, BorderSizePixel = 0, Text = "",
-            AutoButtonColor = false, ZIndex = 23
+            BackgroundColor3 = C.off, BorderSizePixel = 0, Text = "", AutoButtonColor = false, ZIndex = 23
         })
         round(switch, 12)
         local knob = make("Frame", switch, {
-            Size = UDim2.fromOffset(18, 18), BackgroundColor3 = C.text,
-            BorderSizePixel = 0, ZIndex = 24, Active = false
+            Size = UDim2.fromOffset(18, 18), BackgroundColor3 = C.text, BorderSizePixel = 0, ZIndex = 24, Active = false
         })
         round(knob, 9)
         local current = initial
@@ -723,8 +718,7 @@ local function buildGui()
         valueLabel.TextXAlignment = Enum.TextXAlignment.Right
         local slider = make("TextButton", row, {
             Position = UDim2.fromOffset(120, y - 1), Size = UDim2.fromOffset(197, 26),
-            BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
-            ZIndex = 23, Active = true
+            BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 23, Active = true
         })
         local bar = make("Frame", slider, {
             Position = UDim2.new(0, 3, 0.5, -3), Size = UDim2.new(1, -6, 0, 6),
@@ -732,14 +726,12 @@ local function buildGui()
         })
         round(bar, 3)
         local fill = make("Frame", bar, {
-            Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.accent,
-            BorderSizePixel = 0, ZIndex = 24
+            Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.accent, BorderSizePixel = 0, ZIndex = 24
         })
         round(fill, 3)
         local thumb = make("Frame", bar, {
             Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.text,
-            BorderSizePixel = 0, ZIndex = 25
+            Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.text, BorderSizePixel = 0, ZIndex = 25
         })
         round(thumb, 6)
         local current = initial
@@ -787,10 +779,7 @@ local function buildGui()
     local function makeComponent(parent, name, y, settings)
         local row = card(parent, y, 67)
         label(row, name, 12, 1, 260, 30, 14, C.text, true)
-        makeSwitch(row, 5, settings.enabled, function(value)
-            settings.enabled = value
-            refresh()
-        end)
+        makeSwitch(row, 5, settings.enabled, function(value) settings.enabled = value; refresh() end)
         label(row, "Прозрачность", 12, 36, 110, 25, 12, C.muted)
         makeSlider(row, 36, settings.transparency, 0, 1, false,
             function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
@@ -826,17 +815,14 @@ local function buildGui()
     makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
-        if not value then aiming = false; releaseDeadline = 0 end
+        if not value then aiming = false; releaseDeadline = 0; aimStartCF = nil end
     end)
     label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
     makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
         function(v) return tostring(math.floor(v + 0.5)) end,
-        function(v)
-            S.silentaim.fov = v
-            if S.silentaim.enabled then updateFovVisual() end
-        end)
+        function(v) S.silentaim.fov = v; if S.silentaim.enabled then updateFovVisual() end end)
     label(aimCard, "Кость", 12, 70, 100, 25, 12, C.muted)
-    local boneOrder = {"Head", "UpperTorso", "HumanoidRootPart"}
+    local boneOrder = {"Head","UpperTorso","HumanoidRootPart"}
     local boneIndex = 1
     for i, b in ipairs(boneOrder) do if b == S.silentaim.bone then boneIndex = i break end end
     local boneBtn = make("TextButton", aimCard, {
@@ -863,9 +849,7 @@ local function buildGui()
         function(v) S.silentaim.holdOnReleaseMs = v end)
 
     label(aimCard, "Убрать отдачу", 12, 166, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 167, S.silentaim.noRecoil, function(value)
-        S.silentaim.noRecoil = value
-    end)
+    makeSwitch(aimCard, 167, S.silentaim.noRecoil, function(value) S.silentaim.noRecoil = value end)
 
     label(aimCard, "Упреждение (даль)", 12, 198, 180, 25, 12, C.muted)
     makeSlider(aimCard, 198, S.silentaim.lead, 0, 1, false,
@@ -875,15 +859,9 @@ local function buildGui()
     label(aimCard, "Прозрачность FOV", 12, 230, 130, 25, 12, C.muted)
     makeSlider(aimCard, 230, S.silentaim.transparency, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-        function(v)
-            S.silentaim.transparency = v
-            if state.fovStroke then state.fovStroke.Transparency = v end
-        end)
+        function(v) S.silentaim.transparency = v; if state.fovStroke then state.fovStroke.Transparency = v end end)
     label(aimCard, "Показывать круг FOV", 12, 262, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 263, S.silentaim.showFov, function(value)
-        S.silentaim.showFov = value
-        updateFovVisual()
-    end)
+    makeSwitch(aimCard, 263, S.silentaim.showFov, function(value) S.silentaim.showFov = value; updateFovVisual() end)
 
     makeBind(scrollCombo, "Клавиша SilentAIM", 308, "aimKey")
 
@@ -895,12 +873,7 @@ local function buildGui()
         scrollESP.Visible = state.activeTab == "ESP"
         scrollCombo.Visible = state.activeTab == "Combo"
     end
-
-    local function setTab(name)
-        state.activeTab = name
-        refreshTabs()
-    end
-
+    local function setTab(name) state.activeTab = name; refreshTabs() end
     connect(tabESP.Activated, function() setTab("ESP") end)
     connect(tabCombo.Activated, function() setTab("Combo") end)
     refreshTabs()
@@ -979,10 +952,7 @@ connect(U.InputBegan, function(input)
         local other = state.binding == "menuKey" and "espKey" or state.binding == "espKey" and "aimKey" or "menuKey"
         if key == S[other] then
             local btn = state.bindButtons[state.binding]
-            if btn and btn.Parent then
-                btn.Text = "Клавиша занята"
-                btn.TextColor3 = C.danger
-            end
+            if btn and btn.Parent then btn.Text = "Клавиша занята"; btn.TextColor3 = C.danger end
             return
         end
         S[state.binding] = key
@@ -1013,23 +983,26 @@ connect(U.InputEnded, function(input)
     end
 end)
 
--- SilentAIM tick
+-- SilentAIM tick: FOV-проверка относительно aimStartCF, чтобы цель вне FOV не захватывалась
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
     if aimHold then
-        local target = findBestTarget()
-        if target then
-            aimPart = target
-            aiming = true
-            applyCamera(target)
-            if S.silentaim.noRecoil then
-                local cam = workspace.CurrentCamera
-                if cam and frameOrigin then
-                    local ap = aimPoint(target)
-                    if ap then
-                        cam.CFrame = CFrame.lookAt(frameOrigin, ap)
+        if aimStartCF then
+            local target = findBestTarget()
+            if target and inFov(target) then
+                aimPart = target
+                aiming = true
+                applyCamera(target)
+                if S.silentaim.noRecoil then
+                    local cam = workspace.CurrentCamera
+                    if cam and frameOrigin then
+                        local ap = aimPoint(target)
+                        if ap then cam.CFrame = CFrame.lookAt(frameOrigin, ap) end
                     end
                 end
+            else
+                -- цель вышла за FOV или исчезла — отпускаем, но только если не удерживаем
+                if not aimHold then aiming = false; frameOrigin = nil; aimStartCF = nil end
             end
         end
     elseif aiming and releaseDeadline > 0 then
@@ -1037,25 +1010,24 @@ connect(R.RenderStepped, function()
             releaseDeadline = 0
             aiming = false
             frameOrigin = nil
+            aimStartCF = nil
         else
-            if aimPart and aimPart.Parent then applyCamera(aimPart) end
+            if aimPart and aimPart.Parent and inFov(aimPart) then applyCamera(aimPart) end
         end
     end
-    if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap (same aim point — center of Head)
+-- Heartbeat second-pass snap (only if target still in FOV)
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
     if not aimPart or not aimPart.Parent then return end
+    if not inFov(aimPart) then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local origin = cam.CFrame.Position
     local ap = aimPoint(aimPart)
-    if ap then
-        cam.CFrame = CFrame.lookAt(origin, ap)
-    end
+    if ap then cam.CFrame = CFrame.lookAt(origin, ap) end
 end)
 
 -- ESP render
@@ -1081,11 +1053,8 @@ end)
 
 -- auto heal
 local function resetTransient()
-    aiming = false
-    aimHold = false
-    aimPart = nil
-    releaseDeadline = 0
-    frameOrigin = nil
+    aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
+    frameOrigin = nil; aimStartCF = nil
     clear()
     table.clear(tracked)
     for _, x in ipairs(workspace:GetDescendants()) do
