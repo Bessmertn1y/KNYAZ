@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_CameraStable.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_FinalFix.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -48,10 +48,16 @@ local aimPart = nil
 local releaseDeadline = 0
 local silentBlocked = false
 
--- Стабилизация камеры
 local preSnapCF = nil
 local savedCameraType = nil
 local cameraTypeLocked = false
+local savedMouseBehavior = nil
+local savedMouseIcon = nil
+local mouseStateLocked = false
+
+-- BindToRenderStep last-priority
+local AIM_BIND_NAME = "LokeiiSilentAimLastPass"
+local aimLastPassBound = false
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -403,7 +409,7 @@ local function checkGrenade()
         end
     end
     silentBlocked = blocked
-    if blocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0 end
+    if blocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0; restoreCameraAndMouse() end
 end
 local charConnections = {}
 local function bindCharacter(char)
@@ -411,7 +417,7 @@ local function bindCharacter(char)
     table.clear(charConnections)
     if not char then return end
     table.insert(charConnections, char.ChildAdded:Connect(function(child)
-        if child:IsA("Tool") then checkGrenade(); if silentBlocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0 end end
+        if child:IsA("Tool") then checkGrenade(); if silentBlocked then aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0; restoreCameraAndMouse() end end
     end))
     table.insert(charConnections, char.ChildRemoved:Connect(function(child)
         if child:IsA("Tool") then task.defer(checkGrenade) end
@@ -445,7 +451,6 @@ local function aimPoint(target)
     return target.Position
 end
 
--- FOV: угол между refCF.LookVector и вектором на цель
 local function inFov(target, refCF)
     if not target or not target.Parent then return false end
     local cam = workspace.CurrentCamera
@@ -495,18 +500,26 @@ local function findBestTarget(refCF)
     return best, bestDist
 end
 
--- ВАЖНО: стабилизация типа камеры
-local function lockCameraType()
+-- Lock camera + mouse; hide cursor
+local function lockCameraAndMouse()
     local cam = workspace.CurrentCamera
-    if not cam then return end
-    if not cameraTypeLocked then
+    if cam and not cameraTypeLocked then
         savedCameraType = cam.CameraType
         cameraTypeLocked = true
     end
-    pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
+    if cam then pcall(function() cam.CameraType = Enum.CameraType.Scriptable end) end
+    if not mouseStateLocked then
+        savedMouseBehavior = U.MouseBehavior
+        savedMouseIcon = U.MouseIconEnabled
+        mouseStateLocked = true
+    end
+    pcall(function()
+        U.MouseBehavior = Enum.MouseBehavior.LockCenter
+        U.MouseIconEnabled = false
+    end)
 end
 
-local function restoreCameraType()
+local function restoreCameraAndMouse()
     if cameraTypeLocked then
         local cam = workspace.CurrentCamera
         if cam and savedCameraType then
@@ -515,6 +528,15 @@ local function restoreCameraType()
         savedCameraType = nil
         cameraTypeLocked = false
     end
+    if mouseStateLocked then
+        pcall(function()
+            if savedMouseBehavior then U.MouseBehavior = savedMouseBehavior end
+            if savedMouseIcon ~= nil then U.MouseIconEnabled = savedMouseIcon end
+        end)
+        savedMouseBehavior = nil
+        savedMouseIcon = nil
+        mouseStateLocked = false
+    end
 end
 
 local function applyCamera(target)
@@ -522,7 +544,6 @@ local function applyCamera(target)
     if not target or not target.Parent then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    -- origin = ТЕКУЩАЯ позиция камеры (движок двигает её при ходьбе)
     local origin = cam.CFrame.Position
     local ap = aimPoint(target)
     if not ap then return end
@@ -545,14 +566,14 @@ local function startAim()
     if not target then return end
     aimPart = target
     aiming = true
-    lockCameraType()
+    lockCameraAndMouse()
     applyCamera(target)
 end
 
 local function stopAim()
     aiming = false
     preSnapCF = nil
-    restoreCameraType()
+    restoreCameraAndMouse()
     if S.silentaim.holdOnReleaseMs > 0 then
         releaseDeadline = tick() + S.silentaim.holdOnReleaseMs / 1000
     end
@@ -837,7 +858,7 @@ local function buildGui()
     makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
-        if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil; restoreCameraType() end
+        if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil; restoreCameraAndMouse() end
     end)
     label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
     makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
@@ -1011,35 +1032,77 @@ connect(R.RenderStepped, function()
     if not cam then return end
 
     if aimHold then
-        -- Фиксируем реальную камеру игрока в этом кадре до снапа
+        -- удерживаем курсор скрытым/залоченным, если игра пытается вернуть
+        if mouseStateLocked then
+            pcall(function()
+                U.MouseBehavior = Enum.MouseBehavior.LockCenter
+                U.MouseIconEnabled = false
+            end)
+        end
         preSnapCF = cam.CFrame
-        -- Ищем цель, проверяя FOV относительно preSnapCF (угловой FOV)
         local target = findBestTarget(preSnapCF)
         if target then
             aimPart = target
             aiming = true
-            -- lockCameraType уже вызван в startAim
             applyCamera(target)
-            if S.silentaim.noRecoil then
-                local ap = aimPoint(target)
-                if ap then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, ap) end
-            end
         else
             aiming = false
             aimPart = nil
-            restoreCameraType()
+            restoreCameraAndMouse()
         end
     elseif aiming and releaseDeadline > 0 then
         if tick() >= releaseDeadline then
             releaseDeadline = 0
             aiming = false
             preSnapCF = nil
-            restoreCameraType()
+            restoreCameraAndMouse()
         else
             if aimPart and aimPart.Parent then applyCamera(aimPart) end
         end
     end
 end)
+
+-- BIND LAST PASS: «Убрать отдачу» — переписывает камеру ПОСЛЕ всех камерных скриптов игры
+local function bindLastPass()
+    if aimLastPassBound then return end
+    aimLastPassBound = true
+    pcall(function()
+        R:BindToRenderStep(AIM_BIND_NAME, Enum.RenderPriority.Last.Value + 100, function()
+            if silentBlocked then return end
+            if not S.silentaim.enabled then return end
+            if not S.silentaim.noRecoil then return end
+            if not aimHold then return end
+            if not aimPart or not aimPart.Parent then return end
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local ap = aimPoint(aimPart)
+            if not ap then return end
+            -- Последний снап поверх всего, что игра успела записать в Camera.CFrame
+            cam.CFrame = CFrame.lookAt(cam.CFrame.Position, ap)
+        end)
+    end)
+end
+
+local function unbindLastPass()
+    if not aimLastPassBound then return end
+    aimLastPassBound = false
+    pcall(function()
+        R:UnbindFromRenderStep(AIM_BIND_NAME)
+    end)
+end
+
+-- bind/unbind last pass on aim hold start/stop
+local origStartAim = startAim
+startAim = function()
+    origStartAim()
+    if S.silentaim.noRecoil then bindLastPass() end
+end
+
+local origStopAim = stopAim
+stopAim = function()
+    unbindLastPass()
+    origStopAim()
+end
 
 -- ESP render
 connect(R.RenderStepped, function()
@@ -1066,7 +1129,8 @@ end)
 local function resetTransient()
     aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
     preSnapCF = nil
-    restoreCameraType()
+    unbindLastPass()
+    restoreCameraAndMouse()
     clear()
     table.clear(tracked)
     for _, x in ipairs(workspace:GetDescendants()) do
