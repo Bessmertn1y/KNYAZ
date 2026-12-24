@@ -1,4 +1,4 @@
--- language: Luau, file: CHILE_PROJECT_Optimized.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: CHILE_PROJECT_Optimized2.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -49,7 +49,7 @@ local releaseDeadline = 0
 local silentBlocked = false
 local preSnapCF = nil
 
--- кэши / тайминги оптимизации
+-- кэши / тайминги
 local frameCount = 0
 local lastRefresh = 0
 local lastBuildIndex = 0
@@ -57,8 +57,26 @@ local cachedIndex = {names = {}, ids = {}, displays = {}}
 local lastModeCheck = 0
 local cachedMode = "UNKNOWN"
 local lastTargetSearch = 0
-local lastGrenadeCheck = 0
 local lastFovUpdate = 0
+local lastPingUpdate = 0
+local cachedPing = 0.04
+local cachedPlayerTeam = nil
+
+-- кэш FOV-параметров камеры
+local cachedVpSize = Vector2.new(1, 1)
+local cachedFovRad = 1.0
+local cachedHalfH = 1
+local cachedFovPx = 33
+local cachedTargetTan = 0.1
+local cachedTargetAngle = 0.1
+local fovParamsDirty = true
+
+-- кэш последнего aimPoint для Heartbeat
+local lastAimPoint = nil
+local lastAimGoal = nil
+
+-- кэш проверки предметов
+local blockedToolCache = {}
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
@@ -84,12 +102,28 @@ local function track(x)
     if x and x:IsA("Humanoid") then tracked[x] = true end
 end
 
--- buildIndex с кэшем
+local function markFovDirty()
+    fovParamsDirty = true
+end
+
+-- обновление кэша FOV (вызывается раз в кадр при активном аиме и по изменениям настроек)
+local function updateFovCache()
+    if not fovParamsDirty then return end
+    fovParamsDirty = false
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    cachedVpSize = cam.ViewportSize
+    cachedFovRad = math.rad(cam.FieldOfView)
+    local tanHalfV = math.tan(cachedFovRad * 0.5)
+    cachedHalfH = math.max(cachedVpSize.Y, 1) * 0.5
+    cachedFovPx = S.silentaim.fov
+    cachedTargetTan = (cachedFovPx / cachedHalfH) * tanHalfV
+    cachedTargetAngle = math.atan(cachedTargetTan)
+end
+
 local function buildIndex(force)
     local now = tick()
-    if not force and now - lastBuildIndex < 1.0 then
-        return cachedIndex
-    end
+    if not force and now - lastBuildIndex < 1.0 then return cachedIndex end
     lastBuildIndex = now
     local index = {names = {}, ids = {}, displays = {}}
     for _, p in ipairs(P:GetPlayers()) do
@@ -133,10 +167,13 @@ local function findOwner(m, h, index)
     while node and node ~= workspace do
         player = resolve(node.Name, index)
         if player then return player end
-        for k, v in pairs(node:GetAttributes()) do
-            if ownerField(k) then
-                player = resolve(v, index)
-                if player then return player end
+        local attrs = node:GetAttributes()
+        if next(attrs) then
+            for k, v in pairs(attrs) do
+                if ownerField(k) then
+                    player = resolve(v, index)
+                    if player then return player end
+                end
             end
         end
         node = node.Parent
@@ -144,21 +181,27 @@ local function findOwner(m, h, index)
     player = resolve(h.DisplayName, index)
     if player then return player end
     for _, x in ipairs(m:GetDescendants()) do
-        if ownerField(x.Name) and (x:IsA("ObjectValue") or x:IsA("StringValue") or x:IsA("IntValue") or x:IsA("NumberValue")) then
-            player = resolve(x.Value, index)
-            if player then return player end
-        end
-        if x:IsA("TextLabel") and x:FindFirstAncestorOfClass("BillboardGui") then
-            player = resolve(x.Text, index)
-            if player then return player end
+        if ownerField(x.Name) then
+            local cls = x.ClassName
+            if cls == "ObjectValue" or cls == "StringValue" or cls == "IntValue" or cls == "NumberValue" then
+                player = resolve(x.Value, index)
+                if player then return player end
+            elseif cls == "TextLabel" and x:FindFirstAncestorOfClass("BillboardGui") then
+                player = resolve(x.Text, index)
+                if player then return player end
+            end
         end
     end
 end
 
 local function visible(x)
     while x do
-        if x:IsA("GuiObject") and not x.Visible then return false end
-        if x:IsA("ScreenGui") and not x.Enabled then return false end
+        local cls = x.ClassName
+        if cls == "Frame" or cls == "TextLabel" or cls == "TextButton" or cls == "ImageLabel" or cls == "ImageButton" then
+            if not x.Visible then return false end
+        elseif cls == "ScreenGui" then
+            if not x.Enabled then return false end
+        end
         x = x.Parent
     end
     return true
@@ -166,15 +209,14 @@ end
 
 local function getMode()
     local now = tick()
-    if now - lastModeCheck < 1.0 then
-        return cachedMode
-    end
+    if now - lastModeCheck < 1.0 then return cachedMode end
     lastModeCheck = now
     local ffa, tdm = false, false
     for _, layer in ipairs(PG:GetChildren()) do
         if layer ~= state.gui then
             for _, x in ipairs(layer:GetDescendants()) do
-                if x:IsA("TextLabel") or x:IsA("TextButton") then
+                local cls = x.ClassName
+                if cls == "TextLabel" or cls == "TextButton" then
                     local t = string.lower(x.Text)
                     if string.find(t, "командный бой", 1, true) or string.find(t, "team deathmatch", 1, true) or t == "tdm" then
                         if visible(x) then tdm = true end
@@ -197,19 +239,23 @@ local function getColor(p, mode)
         if name == "ALPHA" then return BLUE end
         if name == "BRAVO" then return RED end
     end
-    if p.TeamColor.Name == "Bright blue" then return BLUE
-    elseif p.TeamColor.Name == "Bright red" then return RED end
+    local tc = p.TeamColor
+    if tc.Name == "Bright blue" then return BLUE
+    elseif tc.Name == "Bright red" then return RED end
     return WHITE
 end
 
 local function isAlly(owner)
-    if not S.silentaim.ignoreTeam or not owner or not LP.Team then return false end
-    return owner.Team == LP.Team
+    if not S.silentaim.ignoreTeam or not owner then return false end
+    if not cachedPlayerTeam then cachedPlayerTeam = LP.Team end
+    if not cachedPlayerTeam then return false end
+    return owner.Team == cachedPlayerTeam
 end
 
 local function newLine(color, z)
-    if not state.overlay or not state.overlay.Parent then return nil end
-    return make("Frame", state.overlay, {
+    local ov = state.overlay
+    if not ov or not ov.Parent then return nil end
+    return make("Frame", ov, {
         BackgroundColor3 = color, BackgroundTransparency = 0.3,
         BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
         ZIndex = z or 1, Visible = false, Active = false
@@ -218,14 +264,17 @@ end
 
 local function draw2D(line, a, b, transparency)
     if not line or not line.Parent then return end
-    if transparency >= 1 then line.Visible = false return end
+    if transparency >= 1 then
+        if line.Visible then line.Visible = false end
+        return
+    end
     local d = b - a
     local mid = (a + b) * 0.5
     line.Position = UDim2.fromOffset(mid.X, mid.Y)
     line.Size = UDim2.fromOffset(math.max(d.Magnitude, 1), 1)
     line.Rotation = math.deg(math.atan2(d.Y, d.X))
     line.BackgroundTransparency = transparency
-    line.Visible = true
+    if not line.Visible then line.Visible = true end
 end
 
 local function draw3D(cam, line, p, q)
@@ -249,7 +298,7 @@ local function findHead(m)
         if x:IsA("Motor6D") and string.lower(x.Name) == "neck" and x.Part1 then return x.Part1, 0 end
     end
     local torso = m:FindFirstChild("UpperTorso") or m:FindFirstChild("Torso") or m:FindFirstChild("HumanoidRootPart")
-    if torso and torso:IsA("BasePart") then return torso, torso.Size.Y / 2 + 0.5 end
+    if torso and torso:IsA("BasePart") then return torso, torso.Size.Y * 0.5 + 0.5 end
 end
 
 local function getLinks(m)
@@ -258,7 +307,7 @@ local function getLinks(m)
         local p = m:FindFirstChild(a)
         local q = m:FindFirstChild(b)
         if p and q and p:IsA("BasePart") and q:IsA("BasePart") then
-            table.insert(links, {p, q, ay or 0, by or 0})
+            links[#links + 1] = {p, q, ay or 0, by or 0}
         end
     end
     if m:FindFirstChild("UpperTorso") then
@@ -275,7 +324,7 @@ local function getLinks(m)
         end
     else
         for _, x in ipairs(m:GetDescendants()) do
-            if x:IsA("Motor6D") and x.Part0 and x.Part1 then table.insert(links, {x.Part0, x.Part1, 0, 0}) end
+            if x:IsA("Motor6D") and x.Part0 and x.Part1 then links[#links + 1] = {x.Part0, x.Part1, 0, 0} end
         end
     end
     return links
@@ -284,8 +333,16 @@ end
 local function remove(m)
     local data = marks[m]
     if not data then return end
-    for _, line in ipairs(data.lines) do if line and line.Parent then line:Destroy() end end
-    for _, line in ipairs(data.circle) do if line and line.Parent then line:Destroy() end end
+    local lines = data.lines
+    for i = 1, #lines do
+        local l = lines[i]
+        if l and l.Parent then l:Destroy() end
+    end
+    local circle = data.circle
+    for i = 1, #circle do
+        local l = circle[i]
+        if l and l.Parent then l:Destroy() end
+    end
     if data.direction and data.direction.Parent then data.direction:Destroy() end
     marks[m] = nil
 end
@@ -297,15 +354,17 @@ end
 
 local function refresh()
     if not S.enabled then clear() return end
-    if not state.gui or not state.gui.Parent then return end
+    local g = state.gui
+    if not g or not g.Parent then return end
     local wanted, index, mode = {}, buildIndex(false), getMode()
+    local cam = workspace.CurrentCamera
     for h in pairs(tracked) do
         if not h or not h.Parent then
             tracked[h] = nil
         else
             local m = h.Parent
             if m and m:IsA("Model") and h.Health > 0 and m ~= LP.Character and m:IsDescendantOf(workspace)
-                and (not workspace.CurrentCamera or not m:IsDescendantOf(workspace.CurrentCamera)) then
+                and (not cam or not m:IsDescendantOf(cam)) then
                 local owner = findOwner(m, h, index)
                 if owner ~= LP then
                     wanted[m] = true
@@ -315,28 +374,33 @@ local function refresh()
                         data = {links = {}, lines = {}, circle = {}, direction = newLine(GREEN, 4)}
                         marks[m] = data
                     end
-                    data.links = S.skeleton.enabled and getLinks(m) or {}
+                    if S.skeleton.enabled then
+                        data.links = getLinks(m)
+                    else
+                        data.links = {}
+                    end
                     if S.head.enabled or S.direction.enabled then
                         data.head, data.offset = findHead(m)
                     else
                         data.head, data.offset = nil, nil
                     end
-                    while #data.lines < #data.links do table.insert(data.lines, newLine(color, 1)) end
+                    while #data.lines < #data.links do data.lines[#data.lines + 1] = newLine(color, 1) end
                     while #data.lines > #data.links do
                         local l = table.remove(data.lines)
                         if l then l:Destroy() end
                     end
                     local count = S.head.enabled and 12 or 0
-                    while #data.circle < count do table.insert(data.circle, newLine(WHITE, 3)) end
+                    while #data.circle < count do data.circle[#data.circle + 1] = newLine(WHITE, 3) end
                     while #data.circle > count do
                         local l = table.remove(data.circle)
                         if l then l:Destroy() end
                     end
-                    for _, line in ipairs(data.lines) do
+                    for i = 1, #data.lines do
+                        local line = data.lines[i]
                         if line and line.Parent then line.BackgroundColor3 = color end
                     end
                     if data.direction and data.direction.Parent then
-                        if not S.direction.enabled then data.direction.Visible = false end
+                        if not S.direction.enabled and data.direction.Visible then data.direction.Visible = false end
                     end
                 end
             end
@@ -346,8 +410,14 @@ local function refresh()
 end
 
 local function hideHead(data)
-    for _, line in ipairs(data.circle) do if line and line.Parent then line.Visible = false end end
-    if data.direction and data.direction.Parent then data.direction.Visible = false end
+    local circle = data.circle
+    for i = 1, #circle do
+        local l = circle[i]
+        if l and l.Parent and l.Visible then l.Visible = false end
+    end
+    if data.direction and data.direction.Parent and data.direction.Visible then
+        data.direction.Visible = false
+    end
 end
 
 local function renderHead(cam, data)
@@ -358,36 +428,47 @@ local function renderHead(cam, data)
     local pos = head.CFrame:PointToWorldSpace(Vector3.new(0, data.offset or 0, 0))
     local center, onScreen = cam:WorldToViewportPoint(pos)
     if not onScreen or center.Z <= 0 then hideHead(data) return end
-    local size = (data.offset or 0) > 0 and 0.5 or math.max(head.Size.X, head.Size.Y) * 0.5
+    local size
+    if (data.offset or 0) > 0 then size = 0.5
+    else
+        local hx, hy = head.Size.X, head.Size.Y
+        size = (hx > hy and hx or hy) * 0.5
+    end
     local edge = cam:WorldToViewportPoint(pos + cam.CFrame.RightVector * size)
     local radius = math.clamp(math.abs(edge.X - center.X), 2.5, 80)
-    local c = Vector2.new(center.X, center.Y)
+    local cx, cy = center.X, center.Y
+    local c = Vector2.new(cx, cy)
     if S.head.enabled then
         local step = math.pi * 2 / 12
-        for i, line in ipairs(data.circle) do
+        local circle = data.circle
+        for i = 1, #circle do
+            local line = circle[i]
             local a = (i - 1) * step
             local b = i * step
             draw2D(line, c + Vector2.new(math.cos(a), math.sin(a)) * radius, c + Vector2.new(math.cos(b), math.sin(b)) * radius, S.head.transparency)
         end
     else
-        for _, line in ipairs(data.circle) do if line and line.Parent then line.Visible = false end end
+        for i = 1, #data.circle do
+            local l = data.circle[i]
+            if l and l.Parent and l.Visible then l.Visible = false end
+        end
     end
     if not S.direction.enabled or S.direction.transparency >= 1 then
-        if data.direction and data.direction.Parent then data.direction.Visible = false end
+        if data.direction and data.direction.Parent and data.direction.Visible then data.direction.Visible = false end
         return
     end
     local target = cam:WorldToViewportPoint(pos + head.CFrame.LookVector * 4)
-    local d = Vector2.new(target.X, target.Y) - c
+    local dx, dy = target.X - cx, target.Y - cy
+    local d = Vector2.new(dx, dy)
+    local dir = data.direction
     if target.Z > 0 and d.Magnitude > 0.5 then
-        draw2D(data.direction, c, c + d.Unit * math.clamp(d.Magnitude, radius + 4, radius + 80), S.direction.transparency)
-    else
-        if data.direction and data.direction.Parent then
-            data.direction.Position = UDim2.fromOffset(c.X, c.Y)
-            data.direction.Size = UDim2.fromOffset(2, 2)
-            data.direction.Rotation = 0
-            data.direction.BackgroundTransparency = S.direction.transparency
-            data.direction.Visible = true
-        end
+        draw2D(dir, c, c + d.Unit * math.clamp(d.Magnitude, radius + 4, radius + 80), S.direction.transparency)
+    elseif dir and dir.Parent then
+        dir.Position = UDim2.fromOffset(cx, cy)
+        dir.Size = UDim2.fromOffset(2, 2)
+        dir.Rotation = 0
+        dir.BackgroundTransparency = S.direction.transparency
+        if not dir.Visible then dir.Visible = true end
     end
 end
 
@@ -403,43 +484,58 @@ local BLOCK_PATTERNS = {
 
 local function isBlockedTool(tool)
     if not tool or not tool:IsA("Tool") then return false end
+    local cached = blockedToolCache[tool]
+    if cached ~= nil then return cached end
     local name = string.lower(tool.Name)
+    local result = false
     for _, pattern in ipairs(BLOCK_PATTERNS) do
-        if string.find(name, pattern, 1, true) then return true end
+        if string.find(name, pattern, 1, true) then result = true break end
     end
-    for _, attr in ipairs({"ToolType", "Type", "Class", "Category", "Kind", "ItemType"}) do
-        local v = tool:GetAttribute(attr)
-        if type(v) == "string" then
-            local lv = string.lower(v)
-            for _, pattern in ipairs(BLOCK_PATTERNS) do
-                if string.find(lv, pattern, 1, true) then return true end
+    if not result then
+        for _, attr in ipairs({"ToolType", "Type", "Class", "Category", "Kind", "ItemType"}) do
+            local v = tool:GetAttribute(attr)
+            if type(v) == "string" then
+                local lv = string.lower(v)
+                for _, pattern in ipairs(BLOCK_PATTERNS) do
+                    if string.find(lv, pattern, 1, true) then result = true break end
+                end
+                if result then break end
             end
         end
     end
-    local tip = tool:FindFirstChild("ToolTip")
-    if tip and tip:IsA("StringValue") and type(tip.Value) == "string" then
-        local lv = string.lower(tip.Value)
-        for _, pattern in ipairs(BLOCK_PATTERNS) do
-            if string.find(lv, pattern, 1, true) then return true end
+    if not result then
+        local tip = tool:FindFirstChild("ToolTip")
+        if tip and tip:IsA("StringValue") and type(tip.Value) == "string" then
+            local lv = string.lower(tip.Value)
+            for _, pattern in ipairs(BLOCK_PATTERNS) do
+                if string.find(lv, pattern, 1, true) then result = true break end
+            end
         end
     end
-    return false
+    blockedToolCache[tool] = result
+    return result
 end
 
 local function checkBlocked()
     local char = LP.Character
     local blocked = false
     if char then
-        for _, child in ipairs(char:GetChildren()) do
+        local children = char:GetChildren()
+        for i = 1, #children do
+            local child = children[i]
             if child:IsA("Tool") and isBlockedTool(child) then blocked = true break end
         end
         if not blocked then
-            for _, d in ipairs(char:GetDescendants()) do
+            local desc = char:GetDescendants()
+            for i = 1, #desc do
+                local d = desc[i]
                 if d:IsA("Tool") and isBlockedTool(d) then blocked = true break end
             end
         end
     end
-    silentBlocked = blocked
+    if blocked ~= silentBlocked then
+        silentBlocked = blocked
+    end
     if blocked then
         aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
     end
@@ -450,8 +546,9 @@ local function bindCharacter(char)
     for _, c in ipairs(charConnections) do c:Disconnect() end
     table.clear(charConnections)
     if not char then return end
-    table.insert(charConnections, char.ChildAdded:Connect(function(child)
+    charConnections[#charConnections + 1] = char.ChildAdded:Connect(function(child)
         if child:IsA("Tool") then
+            blockedToolCache[child] = nil
             checkBlocked()
             local c1 = child.Activated:Connect(function()
                 if isBlockedTool(child) then
@@ -461,14 +558,17 @@ local function bindCharacter(char)
             end)
             local c2 = child.Equipped:Connect(function() task.defer(checkBlocked) end)
             local c3 = child.Unequipped:Connect(function() task.defer(checkBlocked) end)
-            table.insert(toolConnections, c1)
-            table.insert(toolConnections, c2)
-            table.insert(toolConnections, c3)
+            toolConnections[#toolConnections + 1] = c1
+            toolConnections[#toolConnections + 1] = c2
+            toolConnections[#toolConnections + 1] = c3
         end
-    end))
-    table.insert(charConnections, char.ChildRemoved:Connect(function(child)
-        if child:IsA("Tool") then task.defer(checkBlocked) end
-    end))
+    end)
+    charConnections[#charConnections + 1] = char.ChildRemoved:Connect(function(child)
+        if child:IsA("Tool") then
+            blockedToolCache[child] = nil
+            task.defer(checkBlocked)
+        end
+    end)
     checkBlocked()
 end
 
@@ -498,27 +598,24 @@ local function inFov(part, refCF)
     if not part or not part.Parent then return false end
     local cam = workspace.CurrentCamera
     if not cam then return false end
+    updateFovCache()
     refCF = refCF or preSnapCF or cam.CFrame
-    local vp = cam.ViewportSize
     local toTarget = part.Position - refCF.Position
     if toTarget.Magnitude < 0.1 then return true end
     local dir = toTarget.Unit
     local dot = math.clamp(dir:Dot(refCF.LookVector), -1, 1)
     local angle = math.acos(dot)
-    local vFovRad = math.rad(cam.FieldOfView)
-    local tanHalfV = math.tan(vFovRad * 0.5)
-    local halfH = math.max(vp.Y, 1) * 0.5
-    local targetTan = (S.silentaim.fov / halfH) * tanHalfV
-    local targetAngle = math.atan(targetTan)
-    return angle <= targetAngle
+    return angle <= cachedTargetAngle
 end
 
 local function findBestTarget()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
-    local vp = cam.ViewportSize
-    local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-    local fov = S.silentaim.fov
+    updateFovCache()
+    local vp = cachedVpSize
+    local cx, cy = vp.X * 0.5, vp.Y * 0.5
+    local center = Vector2.new(cx, cy)
+    local fov = cachedFovPx
     local index = buildIndex(false)
     local ref = preSnapCF or cam.CFrame
     local best, bestDist = nil, math.huge
@@ -532,8 +629,8 @@ local function findBestTarget()
                     if part and inFov(part, ref) then
                         local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                         if onScreen and sp.Z > 0 then
-                            local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
-                            local dist = d.Magnitude
+                            local dx, dy = sp.X - cx, sp.Y - cy
+                            local dist = math.sqrt(dx * dx + dy * dy)
                             if dist <= fov and dist < bestDist then bestDist = dist; best = part end
                         end
                     end
@@ -549,12 +646,13 @@ local function aimPoint(target)
     if not S.silentaim.autoLead then return target.Position end
     local vel = target.AssemblyLinearVelocity
     if not vel or vel.Magnitude < 0.5 then return target.Position end
-    local ping = 0.04
-    pcall(function()
-        local p = LP:GetNetworkPing()
-        if type(p) == "number" and p > 0 then ping = p end
-    end)
-    local leadTime = (1 / 60) + math.clamp(ping, 0.0, 0.25)
+    local now = tick()
+    if now - lastPingUpdate > 1.0 then
+        lastPingUpdate = now
+        local ok, p = pcall(function() return LP:GetNetworkPing() end)
+        if ok and type(p) == "number" and p > 0 then cachedPing = p end
+    end
+    local leadTime = (1 / 60) + math.clamp(cachedPing, 0.0, 0.25)
     return target.Position + vel * leadTime
 end
 
@@ -569,6 +667,8 @@ local function applyCamera(target)
     local ap = aimPoint(target)
     if not ap then return end
     local goal = CFrame.lookAt(frameOrigin, ap)
+    lastAimPoint = ap
+    lastAimGoal = goal
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
     if t >= 0.999 then
         cam.CFrame = goal
@@ -601,13 +701,14 @@ local function stopAim()
 end
 
 local function updateFovVisual()
-    if not state.fovFrame or not state.fovFrame.Parent then return end
+    local ff = state.fovFrame
+    if not ff or not ff.Parent then return end
     if S.silentaim.showFov and S.silentaim.enabled and not silentBlocked then
-        state.fovFrame.Visible = true
-        state.fovFrame.Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2)
+        if not ff.Visible then ff.Visible = true end
+        ff.Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2)
         if state.fovStroke then state.fovStroke.Transparency = S.silentaim.transparency end
-    else
-        state.fovFrame.Visible = false
+    elseif ff.Visible then
+        ff.Visible = false
     end
 end
 
@@ -915,6 +1016,7 @@ local function buildGui()
         function(v) return tostring(math.floor(v + 0.5)) end,
         function(v)
             S.silentaim.fov = v
+            markFovDirty()
             if S.silentaim.enabled then updateFovVisual() end
         end)
 
@@ -1079,7 +1181,7 @@ connect(U.InputEnded, function(input)
     end
 end)
 
--- SilentAIM tick (прореженный поиск цели)
+-- SilentAIM tick
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
     local cam = workspace.CurrentCamera
@@ -1087,7 +1189,6 @@ connect(R.RenderStepped, function()
     local now = tick()
 
     if aimHold then
-        -- поиск цели раз в 2 кадра (~30 Гц), не каждый кадр
         if now - lastTargetSearch >= 0.033 then
             lastTargetSearch = now
             preSnapCF = cam.CFrame
@@ -1103,9 +1204,8 @@ connect(R.RenderStepped, function()
         if aimPart and aimPart.Parent then
             applyCamera(aimPart)
             if S.silentaim.noRecoil then
-                local ap = aimPoint(aimPart)
-                if ap then
-                    cam.CFrame = CFrame.lookAt(frameOrigin or cam.CFrame.Position, ap)
+                if lastAimPoint then
+                    cam.CFrame = CFrame.lookAt(frameOrigin or cam.CFrame.Position, lastAimPoint)
                 end
             end
         end
@@ -1115,6 +1215,7 @@ connect(R.RenderStepped, function()
             aiming = false
             frameOrigin = nil
             preSnapCF = nil
+            lastAimPoint = nil
         else
             if aimPart and aimPart.Parent then applyCamera(aimPart) end
         end
@@ -1122,17 +1223,15 @@ connect(R.RenderStepped, function()
     if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap
+-- Heartbeat second-pass snap (использует кэшированный aimPoint)
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
     if not aimPart or not aimPart.Parent then return end
+    if not lastAimPoint then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    local ap = aimPoint(aimPart)
-    if ap then
-        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, ap)
-    end
+    cam.CFrame = CFrame.lookAt(cam.CFrame.Position, lastAimPoint)
 end)
 
 -- ESP render (каждый 2-й кадр)
@@ -1143,8 +1242,11 @@ connect(R.RenderStepped, function()
     local cam = workspace.CurrentCamera
     if not cam then return end
     for _, data in pairs(marks) do
-        for i, link in ipairs(data.links) do
-            local p, q, line = link[1], link[2], data.lines[i]
+        local links = data.links
+        local lines = data.lines
+        for i = 1, #links do
+            local link = links[i]
+            local p, q, line = link[1], link[2], lines[i]
             if S.skeleton.enabled and p and q and p.Parent and q.Parent then
                 draw3D(cam, line,
                     p.CFrame:PointToWorldSpace(Vector3.new(0, p.Size.Y * link[3], 0)),
@@ -1157,7 +1259,7 @@ connect(R.RenderStepped, function()
     end
 end)
 
--- FOV visual — прореженный (20 Гц)
+-- FOV visual (20 Гц)
 connect(R.RenderStepped, function()
     local now = tick()
     if now - lastFovUpdate < 0.05 then return end
@@ -1173,8 +1275,10 @@ local function resetTransient()
     releaseDeadline = 0
     frameOrigin = nil
     preSnapCF = nil
+    lastAimPoint = nil
     clear()
     table.clear(tracked)
+    table.clear(blockedToolCache)
     for _, x in ipairs(workspace:GetDescendants()) do
         if x:IsA("Humanoid") then tracked[x] = true end
     end
@@ -1200,6 +1304,7 @@ end
 
 LP.CharacterAdded:Connect(function(char)
     task.wait(0.2)
+    cachedPlayerTeam = LP.Team
     resetTransient()
     bindCharacter(char)
     if not state.gui or not state.gui.Parent then rebuild() end
@@ -1211,12 +1316,12 @@ PG.ChildRemoved:Connect(function(child)
 end)
 
 workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    markFovDirty()
     task.defer(function() updateFovVisual() end)
 end)
 
 buildGui()
 
--- watchdog: реже (2 сек), чтобы не жрать CPU
 task.spawn(function()
     while running do
         task.wait(2)
@@ -1230,7 +1335,6 @@ task.spawn(function()
     end
 end)
 
--- refresh: реже (0.8 с)
 task.spawn(function()
     while running do
         task.wait(0.8)
