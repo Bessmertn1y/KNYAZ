@@ -1,7 +1,8 @@
 -- language: Luau, file: CHILE_PROJECT_Noclip_NoAutoWalk.lua, target: Roblox LocalScript (StarterPlayerScripts)
--- Улучшено ТОЛЬКО оформление меню (градиенты, полоски-акценты, тень, свитчи, слайдеры, биндеры, подпись).
--- Логика ESP / SilentAIM / NoClip / блокировки предметов / ввода / ребилда — НЕ ТРОНУТА.
--- Внизу меню: Создатель — https://t.me/Gde_Chile
+-- Меню — как в прошлом билде (без изменений логики).
+-- ДОБАВЛЕНО: виджет активных функций в правом верхнем углу, с отступом 16 px от краёв.
+-- Показывает строки только для включённых функций: ESP / Скелет / Голова / Взгляд / SilentAIM / NoClip.
+-- Логика ESP, SilentAIM, NoClip, блокировки предметов, ввода — НЕ ТРОНУТА.
 
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
@@ -96,7 +97,8 @@ local state = {
     panel = nil, panelScale = nil, scrollESP = nil, scrollCombo = nil,
     tabESP = nil, tabCombo = nil, bindButtons = {}, setMasterSwitch = nil,
     activeSlider = nil, drag = nil, binding = nil, activeTab = "ESP",
-    noclipSwitch = nil
+    noclipSwitch = nil,
+    activeHUD = nil, activeRows = {}, lastActiveSig = ""
 }
 
 local function connect(signal, callback)
@@ -822,7 +824,114 @@ local function refreshBinds()
 end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  МЕНЮ — улучшенное оформление (логика не тронута)
+--  ВИДЖЕТ АКТИВНЫХ ФУНКЦИЙ (новое)
+-- ══════════════════════════════════════════════════════════════════════════
+local function buildActiveHUD()
+    local hud = make("Frame", state.gui, {
+        Name = "ActiveHUD",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -16, 0, 16),
+        Size = UDim2.fromOffset(150, 30),
+        BackgroundTransparency = 1,
+        ZIndex = 40,
+        Visible = false,
+    })
+    state.activeHUD = hud
+    state.activeRows = {}
+    return hud
+end
+
+local function rebuildActiveHUD()
+    local hud = state.activeHUD
+    if not hud or not hud.Parent then return end
+    for _, row in ipairs(state.activeRows) do
+        if row and row.Parent then row:Destroy() end
+    end
+    table.clear(state.activeRows)
+
+    local entries = {}
+    if S.enabled then
+        table.insert(entries, {"ESP", Color3.fromRGB(0, 200, 255)})
+        if S.skeleton.enabled then table.insert(entries, {"Скелет", Color3.fromRGB(0, 220, 220)}) end
+        if S.head.enabled then table.insert(entries, {"Голова", Color3.fromRGB(0, 220, 220)}) end
+        if S.direction.enabled then table.insert(entries, {"Взгляд", Color3.fromRGB(0, 220, 220)}) end
+    end
+    if S.silentaim.enabled then
+        table.insert(entries, {"SilentAIM", Color3.fromRGB(70, 139, 255)})
+    end
+    if S.noclip then
+        table.insert(entries, {"NoClip", Color3.fromRGB(170, 110, 255)})
+    end
+
+    local rowH = 26
+    local gap = 4
+    local total = #entries
+    if total == 0 then
+        hud.Visible = false
+        hud.Size = UDim2.fromOffset(150, 30)
+        return
+    end
+    hud.Visible = true
+    hud.Size = UDim2.fromOffset(150, total * rowH + (total - 1) * gap)
+
+    for i, entry in ipairs(entries) do
+        local text, color = entry[1], entry[2]
+        local y = (i - 1) * (rowH + gap)
+        local row = make("Frame", hud, {
+            Position = UDim2.fromOffset(0, y),
+            Size = UDim2.fromOffset(150, rowH),
+            BackgroundColor3 = Color3.fromRGB(14, 16, 22),
+            BackgroundTransparency = 0.25,
+            BorderSizePixel = 0,
+            ZIndex = 41,
+        })
+        make("UICorner", row, {CornerRadius = UDim.new(0, 8)})
+        make("UIStroke", row, {Color = Color3.fromRGB(56, 64, 82), Thickness = 1, Transparency = 0.45})
+        local stripe = make("Frame", row, {
+            Size = UDim2.fromOffset(3, rowH - 10),
+            Position = UDim2.fromOffset(6, 5),
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            ZIndex = 42,
+        })
+        make("UICorner", stripe, {CornerRadius = UDim.new(0, 2)})
+        make("TextLabel", row, {
+            BackgroundTransparency = 1, Text = text,
+            Position = UDim2.fromOffset(16, 0), Size = UDim2.fromOffset(110, rowH),
+            Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Color3.fromRGB(244, 247, 252),
+            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 42,
+        })
+        local dot = make("Frame", row, {
+            Size = UDim2.fromOffset(7, 7),
+            Position = UDim2.fromOffset(133, rowH / 2 - 3.5),
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            ZIndex = 42,
+        })
+        make("UICorner", dot, {CornerRadius = UDim.new(1, 0)})
+        state.activeRows[#state.activeRows + 1] = row
+    end
+end
+
+local function updateActiveHUD()
+    local entries = {}
+    if S.enabled then
+        table.insert(entries, "ESP")
+        if S.skeleton.enabled then table.insert(entries, "Скелет") end
+        if S.head.enabled then table.insert(entries, "Голова") end
+        if S.direction.enabled then table.insert(entries, "Взгляд") end
+    end
+    if S.silentaim.enabled then table.insert(entries, "SilentAIM") end
+    if S.noclip then table.insert(entries, "NoClip") end
+    local sig = table.concat(entries, ",")
+    if sig ~= state.lastActiveSig then
+        state.lastActiveSig = sig
+        rebuildActiveHUD()
+    end
+end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  МЕНЮ (без изменений)
 -- ══════════════════════════════════════════════════════════════════════════
 local C = {
     panel     = Color3.fromRGB(14, 16, 22),
@@ -877,6 +986,9 @@ local function buildGui()
     state.fovFrame = fovFrame
     state.fovStroke = fovStroke
 
+    -- ВИДЖЕТ АКТИВНЫХ ФУНКЦИЙ (правый верхний угол)
+    buildActiveHUD()
+
     local panel = make("Frame", gui, {
         Name = "Menu", Size = UDim2.fromOffset(WIDTH, HEIGHT),
         Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
@@ -899,7 +1011,6 @@ local function buildGui()
         }),
     })
 
-    -- тень внутри panel
     make("ImageLabel", panel, {
         Name = "Shadow",
         Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
@@ -924,7 +1035,6 @@ local function buildGui()
         })
     end
 
-    -- шапка: dragGrip на всю ширину
     local header = make("Frame", panel, {
         Name = "Header", Size = UDim2.fromOffset(WIDTH, 46),
         BackgroundTransparency = 1, Active = true, ZIndex = 21,
@@ -1148,6 +1258,7 @@ local function buildGui()
         if state.overlay then state.overlay.Visible = value end
         if state.setMasterSwitch then state.setMasterSwitch(value) end
         refresh()
+        updateActiveHUD()
     end
 
     local master = card(scrollESP, 0, 46, C.esp_acc)
@@ -1160,6 +1271,7 @@ local function buildGui()
         makeSwitch(row, 4, settings.enabled, function(value)
             settings.enabled = value
             refresh()
+            updateActiveHUD()
         end)
         label(row, "Прозрачность", 18, 38, 110, 25, 12, C.muted)
         makeSlider(row, 38, settings.transparency, 0, 1, false,
@@ -1175,6 +1287,7 @@ local function buildGui()
     label(noclipRow, "Проход сквозь стены", 18, 0, 250, 48, 14, C.text, true)
     state.noclipSwitch = makeSwitch(noclipRow, 11, S.noclip, function(value)
         setNoclip(value)
+        updateActiveHUD()
     end)
 
     local function makeBind(parent, title, y, field)
@@ -1203,6 +1316,7 @@ local function buildGui()
     makeSwitch(aimCard, 4, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
+        updateActiveHUD()
         if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil end
     end)
     label(aimCard, "FOV (px)", 18, 40, 100, 25, 12, C.muted)
@@ -1326,7 +1440,7 @@ local function buildGui()
     end)
 end
 
--- input (не тронут)
+-- input (не тронут, кроме добавленного вызова updateActiveHUD после переключений)
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
         aimHold = true
@@ -1362,11 +1476,14 @@ connect(U.InputBegan, function(input)
         if state.overlay then state.overlay.Visible = S.enabled end
         if state.setMasterSwitch then state.setMasterSwitch(S.enabled) end
         refresh()
+        updateActiveHUD()
     elseif key == S.aimKey then
         S.silentaim.enabled = not S.silentaim.enabled
         updateFovVisual()
+        updateActiveHUD()
     elseif key == S.noclipKey then
         toggleNoclip()
+        updateActiveHUD()
     end
 end)
 
@@ -1507,7 +1624,11 @@ local function rebuild()
     if state.gui and state.gui.Parent then state.gui:Destroy() end
     for _, c in ipairs(connections) do c:Disconnect() end
     table.clear(connections)
+    state.lastActiveSig = ""
+    state.activeHUD = nil
+    state.activeRows = {}
     buildGui()
+    rebuildActiveHUD()
 end
 
 LP.CharacterAdded:Connect(function(char)
@@ -1533,6 +1654,7 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end)
 
 buildGui()
+rebuildActiveHUD()
 
 task.spawn(function()
     while running do
@@ -1543,6 +1665,7 @@ task.spawn(function()
             for h in pairs(tracked) do
                 if not h or not h.Parent then tracked[h] = nil end
             end
+            updateActiveHUD()
         end
     end
 end)
@@ -1551,5 +1674,6 @@ task.spawn(function()
     while running do
         task.wait(0.8)
         if S.enabled then refresh() end
+        updateActiveHUD()
     end
 end)
