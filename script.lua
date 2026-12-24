@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_DefaultsFinal.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_AutoHeal.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -29,9 +29,7 @@ local S = {
         ignoreTeam = true,
         spreadCompensation = 1.0,
         holdOnReleaseMs = 80,
-        recoil = 1.0,
-        shake = 1.0,
-        recoilRecoverMs = 500
+        noRecoil = true
     }
 }
 
@@ -46,11 +44,27 @@ local running = true
 local aiming = false
 local aimHold = false
 local aimPart = nil
-local gui, overlay
 local releaseDeadline = 0
-local recoilPitch = 0
-local lastShot = 0
-local shakeSeed = 0
+
+-- все GUI-ссылки — в state, чтобы rebuild() мог их пересоздать
+local state = {
+    gui = nil,
+    overlay = nil,
+    fovFrame = nil,
+    fovStroke = nil,
+    panel = nil,
+    panelScale = nil,
+    scrollESP = nil,
+    scrollCombo = nil,
+    tabESP = nil,
+    tabCombo = nil,
+    bindButtons = {},
+    setMasterSwitch = nil,
+    activeSlider = nil,
+    drag = nil,
+    binding = nil,
+    activeTab = "ESP"
+}
 
 local function connect(signal, callback)
     local c = signal:Connect(callback)
@@ -65,39 +79,7 @@ local function make(class, parent, props)
     return object
 end
 
-gui = make("ScreenGui", PG, {
-    Name = "SkeletonESP",
-    IgnoreGuiInset = true,
-    ResetOnSpawn = false,
-    DisplayOrder = 999,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-})
-pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
-
-overlay = make("Frame", gui, {
-    Name = "Overlay",
-    BackgroundTransparency = 1,
-    Size = UDim2.fromScale(1, 1),
-    Active = false,
-    Visible = false,
-    ZIndex = 1
-})
-
-local unload = make("BindableEvent", gui, {Name = "Unload"})
-
-local function cleanup()
-    if not running then return end
-    running = false
-    for _, c in ipairs(connections) do c:Disconnect() end
-    table.clear(connections)
-    if gui and gui.Parent then gui:Destroy() end
-end
-
-connect(unload.Event, cleanup)
-connect(gui.AncestryChanged, function(_, parent)
-    if parent == nil then cleanup() end
-end)
-
+-- ── helpers (data) ────────────────────────────────────────────────────────
 local function track(x)
     if x and x:IsA("Humanoid") then tracked[x] = true end
 end
@@ -178,7 +160,7 @@ end
 local function getMode()
     local ffa, tdm = false, false
     for _, layer in ipairs(PG:GetChildren()) do
-        if layer ~= gui then
+        if layer ~= state.gui then
             for _, x in ipairs(layer:GetDescendants()) do
                 if x:IsA("TextLabel") or x:IsA("TextButton") then
                     local t = string.lower(x.Text)
@@ -214,8 +196,10 @@ local function isAlly(owner)
     return owner.Team == LP.Team
 end
 
+-- ── drawing helpers ───────────────────────────────────────────────────────
 local function newLine(color, z)
-    return make("Frame", overlay, {
+    if not state.overlay or not state.overlay.Parent then return nil end
+    return make("Frame", state.overlay, {
         BackgroundColor3 = color,
         BackgroundTransparency = 0.3,
         BorderSizePixel = 0,
@@ -227,6 +211,7 @@ local function newLine(color, z)
 end
 
 local function draw2D(line, a, b, transparency)
+    if not line or not line.Parent then return end
     if transparency >= 1 then line.Visible = false return end
     local d = b - a
     local mid = (a + b) / 2
@@ -238,6 +223,7 @@ local function draw2D(line, a, b, transparency)
 end
 
 local function draw3D(cam, line, p, q)
+    if not line or not line.Parent then return end
     local a, av = cam:WorldToViewportPoint(p)
     local b, bv = cam:WorldToViewportPoint(q)
     if a.Z > 0 and b.Z > 0 and (av or bv) then
@@ -292,45 +278,66 @@ end
 local function remove(m)
     local data = marks[m]
     if not data then return end
-    for _, line in ipairs(data.lines) do line:Destroy() end
-    for _, line in ipairs(data.circle) do line:Destroy() end
-    data.direction:Destroy()
+    for _, line in ipairs(data.lines) do
+        if line and line.Parent then line:Destroy() end
+    end
+    for _, line in ipairs(data.circle) do
+        if line and line.Parent then line:Destroy() end
+    end
+    if data.direction and data.direction.Parent then data.direction:Destroy() end
     marks[m] = nil
 end
 
 local function clear()
     for m in pairs(marks) do remove(m) end
+    table.clear(marks)
 end
 
+-- ── ESP refresh ───────────────────────────────────────────────────────────
 local function refresh()
     if not S.enabled then clear() return end
+    if not state.gui or not state.gui.Parent then return end
     local wanted, index, mode = {}, buildIndex(), getMode()
     for h in pairs(tracked) do
-        local m = h.Parent
-        if m and m:IsA("Model") and h.Health > 0 and m ~= LP.Character and m:IsDescendantOf(workspace)
-            and (not workspace.CurrentCamera or not m:IsDescendantOf(workspace.CurrentCamera)) then
-            local owner = findOwner(m, h, index)
-            if owner ~= LP then
-                wanted[m] = true
-                local color = getColor(owner, mode)
-                local data = marks[m]
-                if not data then
-                    data = {links = {}, lines = {}, circle = {}, direction = newLine(GREEN, 4)}
-                    marks[m] = data
+        if not h or not h.Parent then
+            tracked[h] = nil
+        else
+            local m = h.Parent
+            if m and m:IsA("Model") and h.Health > 0 and m ~= LP.Character and m:IsDescendantOf(workspace)
+                and (not workspace.CurrentCamera or not m:IsDescendantOf(workspace.CurrentCamera)) then
+                local owner = findOwner(m, h, index)
+                if owner ~= LP then
+                    wanted[m] = true
+                    local color = getColor(owner, mode)
+                    local data = marks[m]
+                    if not data then
+                        data = {links = {}, lines = {}, circle = {}, direction = newLine(GREEN, 4)}
+                        marks[m] = data
+                    end
+                    data.links = S.skeleton.enabled and getLinks(m) or {}
+                    if S.head.enabled or S.direction.enabled then
+                        data.head, data.offset = findHead(m)
+                    else
+                        data.head, data.offset = nil, nil
+                    end
+                    while #data.lines < #data.links do table.insert(data.lines, newLine(color, 1)) end
+                    while #data.lines > #data.links do
+                        local l = table.remove(data.lines)
+                        if l then l:Destroy() end
+                    end
+                    local count = S.head.enabled and 12 or 0
+                    while #data.circle < count do table.insert(data.circle, newLine(WHITE, 3)) end
+                    while #data.circle > count do
+                        local l = table.remove(data.circle)
+                        if l then l:Destroy() end
+                    end
+                    for _, line in ipairs(data.lines) do
+                        if line and line.Parent then line.BackgroundColor3 = color end
+                    end
+                    if data.direction and data.direction.Parent then
+                        if not S.direction.enabled then data.direction.Visible = false end
+                    end
                 end
-                data.links = S.skeleton.enabled and getLinks(m) or {}
-                if S.head.enabled or S.direction.enabled then
-                    data.head, data.offset = findHead(m)
-                else
-                    data.head, data.offset = nil, nil
-                end
-                while #data.lines < #data.links do table.insert(data.lines, newLine(color, 1)) end
-                while #data.lines > #data.links do table.remove(data.lines):Destroy() end
-                local count = S.head.enabled and 12 or 0
-                while #data.circle < count do table.insert(data.circle, newLine(WHITE, 3)) end
-                while #data.circle > count do table.remove(data.circle):Destroy() end
-                for _, line in ipairs(data.lines) do line.BackgroundColor3 = color end
-                if not S.direction.enabled then data.direction.Visible = false end
             end
         end
     end
@@ -338,8 +345,10 @@ local function refresh()
 end
 
 local function hideHead(data)
-    for _, line in ipairs(data.circle) do line.Visible = false end
-    data.direction.Visible = false
+    for _, line in ipairs(data.circle) do
+        if line and line.Parent then line.Visible = false end
+    end
+    if data.direction and data.direction.Parent then data.direction.Visible = false end
 end
 
 local function renderHead(cam, data)
@@ -361,30 +370,30 @@ local function renderHead(cam, data)
             draw2D(line, c + Vector2.new(math.cos(a), math.sin(a)) * radius, c + Vector2.new(math.cos(b), math.sin(b)) * radius, S.head.transparency)
         end
     else
-        for _, line in ipairs(data.circle) do line.Visible = false end
+        for _, line in ipairs(data.circle) do
+            if line and line.Parent then line.Visible = false end
+        end
     end
-    if not S.direction.enabled or S.direction.transparency >= 1 then data.direction.Visible = false return end
+    if not S.direction.enabled or S.direction.transparency >= 1 then
+        if data.direction and data.direction.Parent then data.direction.Visible = false end
+        return
+    end
     local target = cam:WorldToViewportPoint(pos + head.CFrame.LookVector * 4)
     local d = Vector2.new(target.X, target.Y) - c
     if target.Z > 0 and d.Magnitude > 0.5 then
         draw2D(data.direction, c, c + d.Unit * math.clamp(d.Magnitude, radius + 4, radius + 80), S.direction.transparency)
     else
-        data.direction.Position = UDim2.fromOffset(c.X, c.Y)
-        data.direction.Size = UDim2.fromOffset(2, 2)
-        data.direction.Rotation = 0
-        data.direction.BackgroundTransparency = S.direction.transparency
-        data.direction.Visible = true
+        if data.direction and data.direction.Parent then
+            data.direction.Position = UDim2.fromOffset(c.X, c.Y)
+            data.direction.Size = UDim2.fromOffset(2, 2)
+            data.direction.Rotation = 0
+            data.direction.BackgroundTransparency = S.direction.transparency
+            data.direction.Visible = true
+        end
     end
 end
 
-connect(workspace.DescendantAdded, track)
-connect(workspace.DescendantRemoving, function(x) tracked[x] = nil end)
-for _, x in ipairs(workspace:GetDescendants()) do track(x) end
-
--- ══════════════════════════════════════════════════════════════════════════
---  SILENT AIM — Camera-only + recoil & shake
--- ══════════════════════════════════════════════════════════════════════════
-
+-- ── SILENT AIM ────────────────────────────────────────────────────────────
 local function getAimPart(m)
     if not m or not m:IsA("Model") then return nil end
     local part = m:FindFirstChild(S.silentaim.bone)
@@ -405,17 +414,19 @@ local function findBestTarget()
     local index = buildIndex()
     local best, bestDist = nil, math.huge
     for h in pairs(tracked) do
-        local m = h.Parent
-        if m and m:IsA("Model") and h.Health > 0 and m ~= LP.Character and m:IsDescendantOf(workspace) then
-            local owner = findOwner(m, h, index)
-            if owner ~= LP and not isAlly(owner) then
-                local part = getAimPart(m)
-                if part then
-                    local sp, onScreen = cam:WorldToViewportPoint(part.Position)
-                    if onScreen and sp.Z > 0 then
-                        local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
-                        local dist = d.Magnitude
-                        if dist <= fov and dist < bestDist then bestDist = dist; best = part end
+        if h and h.Parent then
+            local m = h.Parent
+            if m and m:IsA("Model") and h.Health > 0 and m ~= LP.Character and m:IsDescendantOf(workspace) then
+                local owner = findOwner(m, h, index)
+                if owner ~= LP and not isAlly(owner) then
+                    local part = getAimPart(m)
+                    if part then
+                        local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+                        if onScreen and sp.Z > 0 then
+                            local d = Vector2.new(sp.X - center.X, sp.Y - center.Y)
+                            local dist = d.Magnitude
+                            if dist <= fov and dist < bestDist then bestDist = dist; best = part end
+                        end
                     end
                 end
             end
@@ -425,44 +436,17 @@ local function findBestTarget()
 end
 
 local function applyCamera(target)
-    if not target then return end
+    if not target or not target.Parent then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local origin = cam.CFrame.Position
     local goal = CFrame.lookAt(origin, target.Position)
-
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
-    local base = (t >= 0.999) and goal or (t > 0 and cam.CFrame:Lerp(goal, t) or cam.CFrame)
-
-    if S.silentaim.recoil > 0 or S.silentaim.shake > 0 then
-        local now = tick()
-        local rec = S.silentaim.recoil
-        local shk = S.silentaim.shake
-        local pitch = recoilPitch * rec
-        local sx = math.sin(now * 47.0 + shakeSeed) * shk * 0.012
-        local sy = math.cos(now * 53.0 + shakeSeed * 1.7) * shk * 0.012
-        local rz = math.sin(now * 41.0 + shakeSeed * 2.3) * shk * 0.02
-        local offset = CFrame.new(sx, sy, 0) * CFrame.Angles(pitch, 0, rz)
-        base = base * offset
+    if t >= 0.999 then
+        cam.CFrame = goal
+    elseif t > 0 then
+        cam.CFrame = cam.CFrame:Lerp(goal, t)
     end
-
-    cam.CFrame = base
-end
-
-local function addRecoilKick()
-    local now = tick()
-    if now - lastShot > 0.08 then
-        shakeSeed = (shakeSeed + 1) % 100
-    end
-    lastShot = now
-    recoilPitch = math.min(recoilPitch + 0.035, 0.35)
-end
-
-local function recoverRecoil(dt)
-    if recoilPitch <= 0 then return end
-    local ms = math.max(S.silentaim.recoilRecoverMs, 10) / 1000
-    recoilPitch = math.max(0, recoilPitch - (recoilPitch / ms) * dt)
-    if recoilPitch < 0.0005 then recoilPitch = 0 end
 end
 
 local function startAim()
@@ -481,88 +465,33 @@ local function stopAim()
     end
 end
 
-connect(U.InputBegan, function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled then
-        aimHold = true
-        addRecoilKick()
-        startAim()
-    end
-end)
-
-connect(U.InputEnded, function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 then
-        aimHold = false
-        stopAim()
-    end
-end)
-
-connect(R.RenderStepped, function(dt)
-    recoverRecoil(dt)
-    if not S.silentaim.enabled then return end
-    if aimHold then
-        local target = findBestTarget()
-        if target then
-            aimPart = target
-            aiming = true
-            applyCamera(target)
-        end
-    elseif aiming and releaseDeadline > 0 then
-        if tick() >= releaseDeadline then
-            releaseDeadline = 0
-            aiming = false
-        else
-            if aimPart and aimPart.Parent then applyCamera(aimPart) end
-        end
-    end
-end)
-
-local fovFrame = make("Frame", gui, {
-    Name = "FovCircle",
-    BackgroundTransparency = 1,
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.fromScale(0.5, 0.5),
-    Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2),
-    Visible = false,
-    ZIndex = 2,
-    Active = false
-})
-make("UICorner", fovFrame, {CornerRadius = UDim.new(0.5, 0)})
-local fovStroke = make("UIStroke", fovFrame, {Color = CYAN, Thickness = 1.5, Transparency = S.silentaim.transparency})
-
 local function updateFovVisual()
+    if not state.fovFrame or not state.fovFrame.Parent then return end
     if S.silentaim.showFov and S.silentaim.enabled then
-        fovFrame.Visible = true
-        fovFrame.Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2)
-        fovStroke.Transparency = S.silentaim.transparency
+        state.fovFrame.Visible = true
+        state.fovFrame.Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2)
+        if state.fovStroke then state.fovStroke.Transparency = S.silentaim.transparency end
     else
-        fovFrame.Visible = false
+        state.fovFrame.Visible = false
     end
 end
 
-connect(R.RenderStepped, function()
-    if not S.enabled then return end
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    for _, data in pairs(marks) do
-        for i, link in ipairs(data.links) do
-            local p, q, line = link[1], link[2], data.lines[i]
-            if S.skeleton.enabled and p.Parent and q.Parent then
-                draw3D(cam, line,
-                    p.CFrame:PointToWorldSpace(Vector3.new(0, p.Size.Y * link[3], 0)),
-                    q.CFrame:PointToWorldSpace(Vector3.new(0, q.Size.Y * link[4], 0)))
-            else
-                line.Visible = false
-            end
+local function keyName(key)
+    local names = {RightShift = "Right Shift", LeftShift = "Left Shift", RightControl = "Right Ctrl",
+        LeftControl = "Left Ctrl", RightAlt = "Right Alt", LeftAlt = "Left Alt", Backspace = "Backspace", Return = "Enter"}
+    return names[key.Name] or key.Name
+end
+
+local function refreshBinds()
+    for field, button in pairs(state.bindButtons) do
+        if button and button.Parent then
+            button.Text = state.binding == field and "Нажми клавишу" or keyName(S[field])
+            button.TextColor3 = state.binding == field and Color3.fromRGB(70, 139, 255) or Color3.fromRGB(242, 246, 252)
         end
-        renderHead(cam, data)
     end
-    updateFovVisual()
-end)
+end
 
--- ══════════════════════════════════════════════════════════════════════════
---  MENU
--- ══════════════════════════════════════════════════════════════════════════
-
+-- ── GUI builder (можно пересоздавать) ─────────────────────────────────────
 local C = {
     panel  = Color3.fromRGB(19, 24, 32),
     card   = Color3.fromRGB(29, 36, 47),
@@ -574,433 +503,622 @@ local C = {
     danger = Color3.fromRGB(255, 113, 113),
     cyan   = Color3.fromRGB(0, 220, 220)
 }
-local WIDTH, HEIGHT = 400, 700
+local WIDTH, HEIGHT = 400, 640
 
-local panel = make("Frame", gui, {
-    Name = "Menu",
-    Size = UDim2.fromOffset(WIDTH, HEIGHT),
-    Position = UDim2.fromScale(0.5, 0.5),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    BackgroundColor3 = C.panel,
-    BorderSizePixel = 0,
-    ZIndex = 20,
-    Active = true
-})
-local panelScale = make("UIScale", panel, {Scale = 1})
+local function buildGui()
+    -- clear old bindings/buttons from state
+    table.clear(state.bindButtons)
+    state.activeSlider = nil
+    state.drag = nil
 
-local function round(obj, radius) make("UICorner", obj, {CornerRadius = UDim.new(0, radius)}) end
-local function border(obj) make("UIStroke", obj, {Color = C.border, Thickness = 1}) end
+    local gui = make("ScreenGui", PG, {
+        Name = "SkeletonESP",
+        IgnoreGuiInset = true,
+        ResetOnSpawn = false,
+        DisplayOrder = 999,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    })
+    pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
+    state.gui = gui
 
-round(panel, 14)
-border(panel)
-
-local function label(parent, content, x, y, w, h, size, color, bold)
-    return make("TextLabel", parent, {
+    local overlay = make("Frame", gui, {
+        Name = "Overlay",
         BackgroundTransparency = 1,
-        Text = content,
-        Position = UDim2.fromOffset(x, y),
-        Size = UDim2.fromOffset(w, h),
-        Font = bold and Enum.Font.GothamMedium or Enum.Font.Gotham,
-        TextSize = size,
-        TextColor3 = color or C.text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextYAlignment = Enum.TextYAlignment.Center,
-        ZIndex = 22
+        Size = UDim2.fromScale(1, 1),
+        Active = false,
+        Visible = S.enabled,
+        ZIndex = 1
     })
-end
+    state.overlay = overlay
 
-local dragGrip = make("TextButton", panel, {
-    Name = "DragGrip",
-    Text = "Настройки ESP",
-    AutoButtonColor = false,
-    Font = Enum.Font.GothamBold,
-    TextSize = 17,
-    TextColor3 = C.text,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    BackgroundTransparency = 1,
-    Position = UDim2.fromOffset(16, 5),
-    Size = UDim2.fromOffset(320, 36),
-    ZIndex = 22
-})
-
-local close = make("TextButton", panel, {
-    Text = "×",
-    AutoButtonColor = false,
-    Font = Enum.Font.GothamMedium,
-    TextSize = 24,
-    TextColor3 = C.muted,
-    BackgroundColor3 = C.card,
-    BorderSizePixel = 0,
-    Position = UDim2.fromOffset(354, 8),
-    Size = UDim2.fromOffset(33, 30),
-    ZIndex = 23
-})
-round(close, 8)
-
-local scroll = make("ScrollingFrame", panel, {
-    Position = UDim2.fromOffset(12, 44),
-    Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 56),
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    ScrollBarThickness = 4,
-    ScrollBarImageColor3 = C.border,
-    CanvasSize = UDim2.fromOffset(0, 0),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    ScrollingDirection = Enum.ScrollingDirection.Y,
-    ZIndex = 21
-})
-
-local function card(y, height)
-    local row = make("Frame", scroll, {
-        Position = UDim2.fromOffset(0, y),
-        Size = UDim2.fromOffset(WIDTH - 24, height),
-        BackgroundColor3 = C.card,
-        BorderSizePixel = 0,
-        ZIndex = 21
-    })
-    round(row, 9)
-    return row
-end
-
-local function makeSwitch(row, y, initial, changed)
-    local switch = make("TextButton", row, {
-        Position = UDim2.fromOffset(324, y),
-        Size = UDim2.fromOffset(44, 24),
-        BackgroundColor3 = C.off,
-        BorderSizePixel = 0,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 23
-    })
-    round(switch, 12)
-    local knob = make("Frame", switch, {
-        Size = UDim2.fromOffset(18, 18),
-        BackgroundColor3 = C.text,
-        BorderSizePixel = 0,
-        ZIndex = 24,
+    -- FOV circle
+    local fovFrame = make("Frame", gui, {
+        Name = "FovCircle",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(S.silentaim.fov * 2, S.silentaim.fov * 2),
+        Visible = false,
+        ZIndex = 2,
         Active = false
     })
-    round(knob, 9)
-    local current = initial
-    local function set(value)
-        current = value
-        switch.BackgroundColor3 = value and C.accent or C.off
-        knob.Position = UDim2.fromOffset(value and 23 or 3, 3)
-    end
-    set(initial)
-    connect(switch.Activated, function()
-        local nextValue = not current
-        changed(nextValue)
-        set(nextValue)
-    end)
-    return set
-end
+    make("UICorner", fovFrame, {CornerRadius = UDim.new(0.5, 0)})
+    local fovStroke = make("UIStroke", fovFrame, {Color = CYAN, Thickness = 1.5, Transparency = S.silentaim.transparency})
+    state.fovFrame = fovFrame
+    state.fovStroke = fovStroke
 
-local activeSlider, drag, binding
-local bindButtons = {}
-local setMasterSwitch
-
-local function makeSlider(row, y, initial, minV, maxV, integer, fmt, changed)
-    local valueLabel = label(row, fmt(initial), 326, y, 42, 25, 12, C.text)
-    valueLabel.TextXAlignment = Enum.TextXAlignment.Right
-    local slider = make("TextButton", row, {
-        Position = UDim2.fromOffset(120, y - 1),
-        Size = UDim2.fromOffset(197, 26),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 23,
+    local panel = make("Frame", gui, {
+        Name = "Menu",
+        Size = UDim2.fromOffset(WIDTH, HEIGHT),
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = C.panel,
+        BorderSizePixel = 0,
+        ZIndex = 20,
         Active = true
     })
-    local bar = make("Frame", slider, {
-        Position = UDim2.new(0, 3, 0.5, -3),
-        Size = UDim2.new(1, -6, 0, 6),
-        BackgroundColor3 = C.off,
+    local panelScale = make("UIScale", panel, {Scale = 1})
+    state.panel = panel
+    state.panelScale = panelScale
+
+    local function round(obj, radius) make("UICorner", obj, {CornerRadius = UDim.new(0, radius)}) end
+    local function border(obj) make("UIStroke", obj, {Color = C.border, Thickness = 1}) end
+    round(panel, 14); border(panel)
+
+    local function label(parent, content, x, y, w, h, size, color, bold)
+        return make("TextLabel", parent, {
+            BackgroundTransparency = 1,
+            Text = content,
+            Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(w, h),
+            Font = bold and Enum.Font.GothamMedium or Enum.Font.Gotham,
+            TextSize = size,
+            TextColor3 = color or C.text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            ZIndex = 22
+        })
+    end
+
+    local dragGrip = make("TextButton", panel, {
+        Name = "DragGrip",
+        Text = "Настройки",
+        AutoButtonColor = false,
+        Font = Enum.Font.GothamBold,
+        TextSize = 17,
+        TextColor3 = C.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(16, 5),
+        Size = UDim2.fromOffset(260, 36),
+        ZIndex = 22
+    })
+
+    local close = make("TextButton", panel, {
+        Text = "×",
+        AutoButtonColor = false,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 24,
+        TextColor3 = C.muted,
+        BackgroundColor3 = C.card,
         BorderSizePixel = 0,
+        Position = UDim2.fromOffset(354, 8),
+        Size = UDim2.fromOffset(33, 30),
         ZIndex = 23
     })
-    round(bar, 3)
-    local fill = make("Frame", bar, {
-        Size = UDim2.fromScale(0, 1),
-        BackgroundColor3 = C.accent,
-        BorderSizePixel = 0,
-        ZIndex = 24
+    round(close, 8)
+
+    local tabBar = make("Frame", panel, {
+        Position = UDim2.fromOffset(12, 42),
+        Size = UDim2.fromOffset(WIDTH - 24, 34),
+        BackgroundTransparency = 1,
+        ZIndex = 21
     })
-    round(fill, 3)
-    local thumb = make("Frame", bar, {
-        Size = UDim2.fromOffset(12, 12),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0, 0.5),
-        BackgroundColor3 = C.text,
-        BorderSizePixel = 0,
-        ZIndex = 25
-    })
-    round(thumb, 6)
-    local current = initial
-    local function visual(value)
-        local t = (value - minV) / (maxV - minV)
-        fill.Size = UDim2.fromScale(t, 1)
-        thumb.Position = UDim2.fromScale(t, 0.5)
-        valueLabel.Text = fmt(value)
+
+    local function makeTab(name, x, width)
+        local btn = make("TextButton", tabBar, {
+            Text = name, AutoButtonColor = false,
+            Font = Enum.Font.GothamMedium, TextSize = 13,
+            TextColor3 = C.muted, BackgroundColor3 = C.card,
+            BorderSizePixel = 0, Position = UDim2.fromOffset(x, 0),
+            Size = UDim2.fromOffset(width, 34), ZIndex = 22
+        })
+        round(btn, 8); border(btn)
+        return btn
     end
-    local function set(value)
-        if integer then value = math.floor(value + 0.5) end
-        value = math.clamp(value, minV, maxV)
-        current = value
-        visual(value)
-        changed(value)
+
+    local tabW = (WIDTH - 24 - 6) / 2
+    local tabESP = makeTab("ESP", 0, tabW)
+    local tabCombo = makeTab("Combo", tabW + 6, tabW)
+    state.tabESP = tabESP
+    state.tabCombo = tabCombo
+
+    local function makeScroll(contentHeight)
+        return make("ScrollingFrame", panel, {
+            Position = UDim2.fromOffset(12, 82),
+            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 94),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+            ScrollBarThickness = 4, ScrollBarImageColor3 = C.border,
+            CanvasSize = UDim2.fromOffset(0, contentHeight),
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ClipsDescendants = true, ZIndex = 21, Visible = false
+        })
     end
-    visual(initial)
-    local function updateFromX(x)
-        if bar.AbsoluteSize.X <= 0 then return end
-        local t = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        set(minV + (maxV - minV) * t)
+
+    local scrollESP = makeScroll(384)
+    local scrollCombo = makeScroll(336)
+    state.scrollESP = scrollESP
+    state.scrollCombo = scrollCombo
+
+    local function card(parent, y, height)
+        local row = make("Frame", parent, {
+            Position = UDim2.fromOffset(0, y),
+            Size = UDim2.fromOffset(WIDTH - 24, height),
+            BackgroundColor3 = C.card, BorderSizePixel = 0,
+            ClipsDescendants = false, ZIndex = 21
+        })
+        round(row, 9)
+        return row
     end
-    connect(slider.InputBegan, function(input)
-        local kind = input.UserInputType
-        if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
-            drag = nil
-            activeSlider = {input = input, kind = kind, update = updateFromX}
-            updateFromX(input.Position.X)
+
+    local function makeSwitch(row, y, initial, changed)
+        local switch = make("TextButton", row, {
+            Position = UDim2.fromOffset(324, y),
+            Size = UDim2.fromOffset(44, 24),
+            BackgroundColor3 = C.off, BorderSizePixel = 0,
+            Text = "", AutoButtonColor = false, ZIndex = 23
+        })
+        round(switch, 12)
+        local knob = make("Frame", switch, {
+            Size = UDim2.fromOffset(18, 18),
+            BackgroundColor3 = C.text, BorderSizePixel = 0,
+            ZIndex = 24, Active = false
+        })
+        round(knob, 9)
+        local current = initial
+        local function set(value)
+            current = value
+            switch.BackgroundColor3 = value and C.accent or C.off
+            knob.Position = UDim2.fromOffset(value and 23 or 3, 3)
         end
-    end)
-    return set
-end
-
-local function setEnabled(value)
-    S.enabled = value
-    overlay.Visible = value
-    if setMasterSwitch then setMasterSwitch(value) end
-    refresh()
-end
-
-local master = card(0, 43)
-label(master, "Включить ESP", 12, 0, 240, 43, 14, C.text, true)
-setMasterSwitch = makeSwitch(master, 9, S.enabled, setEnabled)
-
-local function makeComponent(name, y, settings)
-    local row = card(y, 67)
-    label(row, name, 12, 1, 260, 30, 14, C.text, true)
-    makeSwitch(row, 5, settings.enabled, function(value)
-        settings.enabled = value
-        refresh()
-    end)
-    label(row, "Прозрачность", 12, 36, 110, 25, 12, C.muted)
-    makeSlider(row, 36, settings.transparency, 0, 1, false,
-        function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-        function(v) settings.transparency = v end)
-end
-
-makeComponent("Скелет", 50, S.skeleton)
-makeComponent("Обводка головы", 124, S.head)
-makeComponent("Направление взгляда", 198, S.direction)
-
-local aimCard = card(272, 352)
-label(aimCard, "SilentAIM (Camera)", 12, 1, 240, 30, 14, C.text, true)
-makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
-    S.silentaim.enabled = value
-    updateFovVisual()
-    if not value then aiming = false; releaseDeadline = 0 end
-end)
-label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
-makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
-    function(v) return tostring(math.floor(v + 0.5)) end,
-    function(v)
-        S.silentaim.fov = v
-        if S.silentaim.enabled then updateFovVisual() end
-    end)
-label(aimCard, "Кость", 12, 70, 100, 25, 12, C.muted)
-local boneOrder = {"Head", "UpperTorso", "HumanoidRootPart"}
-local boneIndex = 1
-for i, b in ipairs(boneOrder) do if b == S.silentaim.bone then boneIndex = i break end end
-local boneBtn = make("TextButton", aimCard, {
-    Position = UDim2.fromOffset(120, 68),
-    Size = UDim2.fromOffset(197, 26),
-    Text = boneOrder[boneIndex],
-    TextSize = 12,
-    TextColor3 = C.text,
-    Font = Enum.Font.GothamMedium,
-    BackgroundColor3 = C.panel,
-    AutoButtonColor = true,
-    BorderSizePixel = 0,
-    ZIndex = 23
-})
-round(boneBtn, 6)
-border(boneBtn)
-connect(boneBtn.Activated, function()
-    boneIndex = boneIndex % #boneOrder + 1
-    S.silentaim.bone = boneOrder[boneIndex]
-    boneBtn.Text = S.silentaim.bone
-end)
-
-label(aimCard, "Жёсткость", 12, 102, 100, 25, 12, C.muted)
-makeSlider(aimCard, 102, S.silentaim.spreadCompensation, 0, 1, false,
-    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-    function(v) S.silentaim.spreadCompensation = v end)
-
-label(aimCard, "Держать после клика", 12, 134, 180, 25, 12, C.muted)
-makeSlider(aimCard, 134, S.silentaim.holdOnReleaseMs, 0, 200, true,
-    function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
-    function(v) S.silentaim.holdOnReleaseMs = v end)
-
-label(aimCard, "Отдача", 12, 166, 100, 25, 12, C.muted)
-makeSlider(aimCard, 166, S.silentaim.recoil, 0, 1, false,
-    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-    function(v) S.silentaim.recoil = v end)
-
-label(aimCard, "Тряска", 12, 198, 100, 25, 12, C.muted)
-makeSlider(aimCard, 198, S.silentaim.shake, 0, 1, false,
-    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-    function(v) S.silentaim.shake = v end)
-
-label(aimCard, "Восстановление", 12, 230, 120, 25, 12, C.muted)
-makeSlider(aimCard, 230, S.silentaim.recoilRecoverMs, 20, 500, true,
-    function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
-    function(v) S.silentaim.recoilRecoverMs = v end)
-
-label(aimCard, "Прозрачность FOV", 12, 262, 130, 25, 12, C.muted)
-makeSlider(aimCard, 262, S.silentaim.transparency, 0, 1, false,
-    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
-    function(v)
-        S.silentaim.transparency = v
-        fovStroke.Transparency = v
-    end)
-label(aimCard, "Показывать круг FOV", 12, 294, 180, 25, 12, C.muted)
-makeSwitch(aimCard, 295, S.silentaim.showFov, function(value)
-    S.silentaim.showFov = value
-    updateFovVisual()
-end)
-
-local function keyName(key)
-    local names = {RightShift = "Right Shift", LeftShift = "Left Shift", RightControl = "Right Ctrl",
-        LeftControl = "Left Ctrl", RightAlt = "Right Alt", LeftAlt = "Left Alt", Backspace = "Backspace", Return = "Enter"}
-    return names[key.Name] or key.Name
-end
-
-local function refreshBinds()
-    for field, button in pairs(bindButtons) do
-        button.Text = binding == field and "Нажми клавишу" or keyName(S[field])
-        button.TextColor3 = binding == field and C.accent or C.text
+        set(initial)
+        connect(switch.Activated, function()
+            local nextValue = not current
+            changed(nextValue)
+            set(nextValue)
+        end)
+        return set
     end
-end
 
-local function makeBind(title, y, field)
-    local row = card(y, 42)
-    label(row, title, 12, 0, 200, 42, 13, C.text, true)
-    local button = make("TextButton", row, {
-        Position = UDim2.fromOffset(220, 7),
-        Size = UDim2.fromOffset(126, 28),
-        Text = keyName(S[field]),
-        TextSize = 12,
-        TextColor3 = C.text,
+    local function makeSlider(row, y, initial, minV, maxV, integer, fmt, changed)
+        local valueLabel = label(row, fmt(initial), 326, y, 42, 25, 12, C.text)
+        valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+        local slider = make("TextButton", row, {
+            Position = UDim2.fromOffset(120, y - 1),
+            Size = UDim2.fromOffset(197, 26),
+            BackgroundTransparency = 1, Text = "",
+            AutoButtonColor = false, ZIndex = 23, Active = true
+        })
+        local bar = make("Frame", slider, {
+            Position = UDim2.new(0, 3, 0.5, -3),
+            Size = UDim2.new(1, -6, 0, 6),
+            BackgroundColor3 = C.off, BorderSizePixel = 0, ZIndex = 23
+        })
+        round(bar, 3)
+        local fill = make("Frame", bar, {
+            Size = UDim2.fromScale(0, 1),
+            BackgroundColor3 = C.accent, BorderSizePixel = 0, ZIndex = 24
+        })
+        round(fill, 3)
+        local thumb = make("Frame", bar, {
+            Size = UDim2.fromOffset(12, 12),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            BackgroundColor3 = C.text, BorderSizePixel = 0, ZIndex = 25
+        })
+        round(thumb, 6)
+        local current = initial
+        local function visual(value)
+            local t = (value - minV) / (maxV - minV)
+            fill.Size = UDim2.fromScale(t, 1)
+            thumb.Position = UDim2.fromScale(t, 0.5)
+            valueLabel.Text = fmt(value)
+        end
+        local function set(value)
+            if integer then value = math.floor(value + 0.5) end
+            value = math.clamp(value, minV, maxV)
+            current = value
+            visual(value)
+            changed(value)
+        end
+        visual(initial)
+        local function updateFromX(x)
+            if bar.AbsoluteSize.X <= 0 then return end
+            local t = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+            set(minV + (maxV - minV) * t)
+        end
+        connect(slider.InputBegan, function(input)
+            local kind = input.UserInputType
+            if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+                state.drag = nil
+                state.activeSlider = {input = input, kind = kind, update = updateFromX}
+                updateFromX(input.Position.X)
+            end
+        end)
+        return set
+    end
+
+    local function setEnabled(value)
+        S.enabled = value
+        if state.overlay then state.overlay.Visible = value end
+        if state.setMasterSwitch then state.setMasterSwitch(value) end
+        refresh()
+    end
+
+    local master = card(scrollESP, 0, 43)
+    label(master, "Включить ESP", 12, 0, 240, 43, 14, C.text, true)
+    state.setMasterSwitch = makeSwitch(master, 9, S.enabled, setEnabled)
+
+    local function makeComponent(parent, name, y, settings)
+        local row = card(parent, y, 67)
+        label(row, name, 12, 1, 260, 30, 14, C.text, true)
+        makeSwitch(row, 5, settings.enabled, function(value)
+            settings.enabled = value
+            refresh()
+        end)
+        label(row, "Прозрачность", 12, 36, 110, 25, 12, C.muted)
+        makeSlider(row, 36, settings.transparency, 0, 1, false,
+            function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
+            function(v) settings.transparency = v end)
+    end
+
+    makeComponent(scrollESP, "Скелет", 50, S.skeleton)
+    makeComponent(scrollESP, "Обводка головы", 124, S.head)
+    makeComponent(scrollESP, "Направление взгляда", 198, S.direction)
+
+    local function makeBind(parent, title, y, field)
+        local row = card(parent, y, 42)
+        label(row, title, 12, 0, 200, 42, 13, C.text, true)
+        local button = make("TextButton", row, {
+            Position = UDim2.fromOffset(220, 7),
+            Size = UDim2.fromOffset(126, 28),
+            Text = keyName(S[field]),
+            TextSize = 12, TextColor3 = C.text,
+            Font = Enum.Font.GothamMedium,
+            BackgroundColor3 = C.panel,
+            AutoButtonColor = true, BorderSizePixel = 0, ZIndex = 23
+        })
+        round(button, 6); border(button)
+        state.bindButtons[field] = button
+        connect(button.Activated, function()
+            state.binding = (state.binding == field) and nil or field
+            refreshBinds()
+        end)
+    end
+
+    makeBind(scrollESP, "Клавиша меню", 272, "menuKey")
+    makeBind(scrollESP, "Клавиша ESP", 320, "espKey")
+
+    local aimCard = card(scrollCombo, 0, 264)
+    label(aimCard, "SilentAIM (Camera)", 12, 1, 240, 30, 14, C.text, true)
+    makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
+        S.silentaim.enabled = value
+        updateFovVisual()
+        if not value then aiming = false; releaseDeadline = 0 end
+    end)
+    label(aimCard, "FOV (px)", 12, 38, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 38, S.silentaim.fov, 20, 600, true,
+        function(v) return tostring(math.floor(v + 0.5)) end,
+        function(v)
+            S.silentaim.fov = v
+            if S.silentaim.enabled then updateFovVisual() end
+        end)
+    label(aimCard, "Кость", 12, 70, 100, 25, 12, C.muted)
+    local boneOrder = {"Head", "UpperTorso", "HumanoidRootPart"}
+    local boneIndex = 1
+    for i, b in ipairs(boneOrder) do if b == S.silentaim.bone then boneIndex = i break end end
+    local boneBtn = make("TextButton", aimCard, {
+        Position = UDim2.fromOffset(120, 68),
+        Size = UDim2.fromOffset(197, 26),
+        Text = boneOrder[boneIndex],
+        TextSize = 12, TextColor3 = C.text,
         Font = Enum.Font.GothamMedium,
         BackgroundColor3 = C.panel,
-        AutoButtonColor = true,
-        BorderSizePixel = 0,
-        ZIndex = 23
+        AutoButtonColor = true, BorderSizePixel = 0, ZIndex = 23
     })
-    round(button, 6)
-    border(button)
-    bindButtons[field] = button
-    connect(button.Activated, function()
-        binding = (binding == field) and nil or field
+    round(boneBtn, 6); border(boneBtn)
+    connect(boneBtn.Activated, function()
+        boneIndex = boneIndex % #boneOrder + 1
+        S.silentaim.bone = boneOrder[boneIndex]
+        boneBtn.Text = S.silentaim.bone
+    end)
+
+    label(aimCard, "Жёсткость", 12, 102, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 102, S.silentaim.spreadCompensation, 0, 1, false,
+        function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
+        function(v) S.silentaim.spreadCompensation = v end)
+
+    label(aimCard, "Держать после клика", 12, 134, 180, 25, 12, C.muted)
+    makeSlider(aimCard, 134, S.silentaim.holdOnReleaseMs, 0, 200, true,
+        function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
+        function(v) S.silentaim.holdOnReleaseMs = v end)
+
+    label(aimCard, "Убрать отдачу", 12, 166, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 167, S.silentaim.noRecoil, function(value)
+        S.silentaim.noRecoil = value
+    end)
+
+    label(aimCard, "Прозрачность FOV", 12, 198, 130, 25, 12, C.muted)
+    makeSlider(aimCard, 198, S.silentaim.transparency, 0, 1, false,
+        function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
+        function(v)
+            S.silentaim.transparency = v
+            if state.fovStroke then state.fovStroke.Transparency = v end
+        end)
+    label(aimCard, "Показывать круг FOV", 12, 230, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 231, S.silentaim.showFov, function(value)
+        S.silentaim.showFov = value
+        updateFovVisual()
+    end)
+
+    makeBind(scrollCombo, "Клавиша SilentAIM", 272, "aimKey")
+
+    local function refreshTabs()
+        tabESP.TextColor3 = state.activeTab == "ESP" and C.text or C.muted
+        tabESP.BackgroundColor3 = state.activeTab == "ESP" and C.accent or C.card
+        tabCombo.TextColor3 = state.activeTab == "Combo" and C.text or C.muted
+        tabCombo.BackgroundColor3 = state.activeTab == "Combo" and C.accent or C.card
+        scrollESP.Visible = state.activeTab == "ESP"
+        scrollCombo.Visible = state.activeTab == "Combo"
+    end
+
+    local function setTab(name)
+        state.activeTab = name
+        refreshTabs()
+    end
+
+    connect(tabESP.Activated, function() setTab("ESP") end)
+    connect(tabCombo.Activated, function() setTab("Combo") end)
+    refreshTabs()
+
+    local function setMenuVisible(value)
+        panel.Visible = value
+        state.binding, state.activeSlider, state.drag = nil, nil, nil
         refreshBinds()
+    end
+
+    connect(close.Activated, function() setMenuVisible(false) end)
+
+    local function fitPanel()
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local ok, vp = pcall(function() return cam.ViewportSize end)
+        if ok and vp and vp.X > 0 and vp.Y > 0 then
+            panelScale.Scale = math.clamp(math.min((vp.X - 16) / WIDTH, (vp.Y - 16) / HEIGHT), 0.3, 1)
+        end
+    end
+    task.defer(fitPanel)
+    connect(R.RenderStepped, fitPanel)
+
+    connect(dragGrip.InputBegan, function(input)
+        local kind = input.UserInputType
+        if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+            state.activeSlider = nil
+            state.drag = {input = input, kind = kind, start = Vector2.new(input.Position.X, input.Position.Y),
+                center = panel.AbsolutePosition + panel.AbsoluteSize / 2}
+        end
+    end)
+
+    local function matchesMovement(capture, input)
+        if capture.kind == Enum.UserInputType.MouseButton1 then
+            return input.UserInputType == Enum.UserInputType.MouseMovement
+        end
+        return input == capture.input
+    end
+
+    connect(U.InputChanged, function(input)
+        if state.activeSlider and matchesMovement(state.activeSlider, input) then
+            state.activeSlider.update(input.Position.X)
+        elseif state.drag and matchesMovement(state.drag, input) then
+            local delta = Vector2.new(input.Position.X, input.Position.Y) - state.drag.start
+            local center = state.drag.center + delta
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            local half = panel.AbsoluteSize / 2
+            local x = vp.X >= 2 * half.X and math.clamp(center.X, half.X, vp.X - half.X) or vp.X / 2
+            local y = vp.Y >= 2 * half.Y and math.clamp(center.Y, half.Y, vp.Y - half.Y) or vp.Y / 2
+            panel.Position = UDim2.fromOffset(x, y)
+        end
+    end)
+
+    connect(U.InputEnded, function(input)
+        if state.activeSlider and (input == state.activeSlider.input or (state.activeSlider.kind == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+            state.activeSlider = nil
+        end
+        if state.drag and (input == state.drag.input or (state.drag.kind == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+            state.drag = nil
+        end
     end)
 end
 
-makeBind("Клавиша меню", 636, "menuKey")
-makeBind("Клавиша ESP", 684, "espKey")
-makeBind("Клавиша SilentAIM", 732, "aimKey")
-
-local function setMenuVisible(value)
-    panel.Visible = value
-    binding, activeSlider, drag = nil, nil, nil
-    refreshBinds()
-end
-
-connect(close.Activated, function() setMenuVisible(false) end)
-
-local function fitPanel()
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    local ok, vp = pcall(function() return cam.ViewportSize end)
-    if ok and vp and vp.X > 0 and vp.Y > 0 then
-        panelScale.Scale = math.clamp(math.min((vp.X - 16) / WIDTH, (vp.Y - 16) / HEIGHT), 0.3, 1)
-    end
-end
-
-task.defer(fitPanel)
-R.RenderStepped:Connect(fitPanel)
-
-connect(dragGrip.InputBegan, function(input)
-    local kind = input.UserInputType
-    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
-        activeSlider = nil
-        drag = {input = input, kind = kind, start = Vector2.new(input.Position.X, input.Position.Y),
-            center = panel.AbsolutePosition + panel.AbsoluteSize / 2}
-    end
-end)
-
-local function matchesMovement(capture, input)
-    if capture.kind == Enum.UserInputType.MouseButton1 then
-        return input.UserInputType == Enum.UserInputType.MouseMovement
-    end
-    return input == capture.input
-end
-
-connect(U.InputChanged, function(input)
-    if activeSlider and matchesMovement(activeSlider, input) then
-        activeSlider.update(input.Position.X)
-    elseif drag and matchesMovement(drag, input) then
-        local delta = Vector2.new(input.Position.X, input.Position.Y) - drag.start
-        local center = drag.center + delta
-        local cam = workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local half = panel.AbsoluteSize / 2
-        local x = vp.X >= 2 * half.X and math.clamp(center.X, half.X, vp.X - half.X) or vp.X / 2
-        local y = vp.Y >= 2 * half.Y and math.clamp(center.Y, half.Y, vp.Y - half.Y) or vp.Y / 2
-        panel.Position = UDim2.fromOffset(x, y)
-    end
-end)
-
-connect(U.InputEnded, function(input)
-    if activeSlider and (input == activeSlider.input or (activeSlider.kind == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
-        activeSlider = nil
-    end
-    if drag and (input == drag.input or (drag.kind == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
-        drag = nil
-    end
-end)
-
+-- ── global input ──────────────────────────────────────────────────────────
 connect(U.InputBegan, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled then
+        aimHold = true
+        startAim()
+    elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+        -- nothing
+    end
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
     local key = input.KeyCode
     if key == Enum.KeyCode.Unknown then return end
-    if binding then
-        if key == Enum.KeyCode.Escape then binding = nil; refreshBinds(); return end
-        local other = binding == "menuKey" and "espKey" or binding == "espKey" and "aimKey" or "menuKey"
+    if state.binding then
+        if key == Enum.KeyCode.Escape then state.binding = nil; refreshBinds(); return end
+        local other = state.binding == "menuKey" and "espKey" or state.binding == "espKey" and "aimKey" or "menuKey"
         if key == S[other] then
-            bindButtons[binding].Text = "Клавиша занята"
-            bindButtons[binding].TextColor3 = C.danger
+            local btn = state.bindButtons[state.binding]
+            if btn and btn.Parent then
+                btn.Text = "Клавиша занята"
+                btn.TextColor3 = C.danger
+            end
             return
         end
-        S[binding] = key
-        binding = nil
+        S[state.binding] = key
+        state.binding = nil
         refreshBinds()
         return
     end
     if U:GetFocusedTextBox() then return end
-    if key == S.menuKey then setMenuVisible(not panel.Visible)
-    elseif key == S.espKey then setEnabled(not S.enabled)
+    if key == S.menuKey then
+        if state.panel then state.panel.Visible = not state.panel.Visible end
+        state.binding, state.activeSlider, state.drag = nil, nil, nil
+        refreshBinds()
+    elseif key == S.espKey then
+        S.enabled = not S.enabled
+        if state.overlay then state.overlay.Visible = S.enabled end
+        if state.setMasterSwitch then state.setMasterSwitch(S.enabled) end
+        refresh()
     elseif key == S.aimKey then
         S.silentaim.enabled = not S.silentaim.enabled
         updateFovVisual()
     end
 end)
 
+connect(U.InputEnded, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        aimHold = false
+        stopAim()
+    end
+end)
+
+-- ── main per-frame loops ──────────────────────────────────────────────────
+connect(R.RenderStepped, function()
+    if not S.silentaim.enabled then return end
+    if aimHold then
+        local target = findBestTarget()
+        if target then
+            aimPart = target
+            aiming = true
+            applyCamera(target)
+            if S.silentaim.noRecoil then
+                local cam = workspace.CurrentCamera
+                if cam then
+                    cam.CFrame = CFrame.lookAt(cam.CFrame.Position, target.Position)
+                end
+            end
+        end
+    elseif aiming and releaseDeadline > 0 then
+        if tick() >= releaseDeadline then
+            releaseDeadline = 0
+            aiming = false
+        else
+            if aimPart and aimPart.Parent then applyCamera(aimPart) end
+        end
+    end
+end)
+
+connect(R.RenderStepped, function()
+    if not S.enabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    for _, data in pairs(marks) do
+        for i, link in ipairs(data.links) do
+            local p, q, line = link[1], link[2], data.lines[i]
+            if S.skeleton.enabled and p and q and p.Parent and q.Parent then
+                draw3D(cam, line,
+                    p.CFrame:PointToWorldSpace(Vector3.new(0, p.Size.Y * link[3], 0)),
+                    q.CFrame:PointToWorldSpace(Vector3.new(0, q.Size.Y * link[4], 0)))
+            elseif line and line.Parent then
+                line.Visible = false
+            end
+        end
+        renderHead(cam, data)
+    end
+    updateFovVisual()
+end)
+
+-- ── auto heal / auto refresh ──────────────────────────────────────────────
+local function resetTransient()
+    aiming = false
+    aimHold = false
+    aimPart = nil
+    releaseDeadline = 0
+    clear()
+    table.clear(tracked)
+    for _, x in ipairs(workspace:GetDescendants()) do
+        if x:IsA("Humanoid") then tracked[x] = true end
+    end
+end
+
+connect(workspace.DescendantAdded, track)
+connect(workspace.DescendantRemoving, function(x)
+    if x:IsA("Humanoid") then
+        tracked[x] = nil
+        local m = x.Parent
+        if m and marks[m] then remove(m) end
+    end
+end)
+for _, x in ipairs(workspace:GetDescendants()) do track(x) end
+
+local function rebuild()
+    if state.gui and state.gui.Parent then
+        -- already ok
+    end
+    resetTransient()
+    -- destroy old gui if still exists
+    if state.gui and state.gui.Parent then
+        state.gui:Destroy()
+    end
+    for _, c in ipairs(connections) do c:Disconnect() end
+    table.clear(connections)
+    buildGui()
+end
+
+LP.CharacterAdded:Connect(function()
+    task.wait(0.2)
+    resetTransient()
+    -- re-ensure gui alive
+    if not state.gui or not state.gui.Parent then rebuild() end
+end)
+
+LP.CharacterRemoving:Connect(function()
+    resetTransient()
+end)
+
+PG.ChildRemoved:Connect(function(child)
+    if child == state.gui then
+        task.defer(rebuild)
+    end
+end)
+
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    task.defer(function()
+        updateFovVisual()
+    end)
+end)
+
+-- init
+buildGui()
+
+-- watchdog: every 1.5s verify GUI & camera
 task.spawn(function()
-    while running and gui and gui.Parent do
+    while running do
+        task.wait(1.5)
+        if not state.gui or not state.gui.Parent or state.gui.Parent ~= PG then
+            rebuild()
+        else
+            -- just clear dead humanoid refs
+            for h in pairs(tracked) do
+                if not h or not h.Parent then tracked[h] = nil end
+            end
+        end
+    end
+end)
+
+-- main refresh timer (ESP)
+task.spawn(function()
+    while running do
         task.wait(0.5)
-        if running and gui and gui.Parent and S.enabled then refresh() end
+        if S.enabled then refresh() end
     end
 end)
