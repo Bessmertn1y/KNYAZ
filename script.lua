@@ -1,4 +1,4 @@
--- language: Luau, file: SkeletonESP_SilentAIM_CameraSmooth.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: SkeletonESP_SilentAIM_Recoil.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -27,8 +27,11 @@ local S = {
         transparency = 0.35,
         showFov = true,
         ignoreTeam = true,
-        spreadCompensation = 1.0,   -- 0..1, 1 = точно в голову, 0 = свободная камера
-        holdOnReleaseMs = 0
+        spreadCompensation = 1.0,
+        holdOnReleaseMs = 80,
+        recoil = 0.35,        -- 0..1, амплитуда подброса ствола
+        shake = 0.20,         -- 0..1, амплитуда тряски
+        recoilRecoverMs = 180 -- 0..500 мс, скорость возврата отдачи
     }
 }
 
@@ -45,6 +48,11 @@ local aimHold = false
 local aimPart = nil
 local gui, overlay
 local releaseDeadline = 0
+
+-- recoil/shake state
+local recoilPitch = 0      -- накопленный подброс (в радианах)
+local lastShot = 0
+local shakeSeed = 0
 
 local function connect(signal, callback)
     local c = signal:Connect(callback)
@@ -376,7 +384,7 @@ connect(workspace.DescendantRemoving, function(x) tracked[x] = nil end)
 for _, x in ipairs(workspace:GetDescendants()) do track(x) end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  SILENT AIM — Camera-only, ONE snap per frame, no rollback
+--  SILENT AIM — Camera-only + recoil & shake
 -- ══════════════════════════════════════════════════════════════════════════
 
 local function getAimPart(m)
@@ -418,20 +426,46 @@ local function findBestTarget()
     return best, bestDist
 end
 
--- ONE camera snap per frame. Position stays, orientation locks onto the bone.
 local function applyCamera(target)
     if not target then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local origin = cam.CFrame.Position
     local goal = CFrame.lookAt(origin, target.Position)
+
     local t = math.clamp(S.silentaim.spreadCompensation, 0, 1)
-    if t >= 0.999 then
-        cam.CFrame = goal
-    elseif t > 0 then
-        cam.CFrame = cam.CFrame:Lerp(goal, t)
+    local base = (t >= 0.999) and goal or (t > 0 and cam.CFrame:Lerp(goal, t) or cam.CFrame)
+
+    -- накладываем отдачу (pitch kick) и тряску (roll/pitch/yaw high-freq)
+    if S.silentaim.recoil > 0 or S.silentaim.shake > 0 then
+        local now = tick()
+        local rec = S.silentaim.recoil
+        local shk = S.silentaim.shake
+        local pitch = recoilPitch * rec
+        local sx = math.sin(now * 47.0 + shakeSeed) * shk * 0.012
+        local sy = math.cos(now * 53.0 + shakeSeed * 1.7) * shk * 0.012
+        local rz = math.sin(now * 41.0 + shakeSeed * 2.3) * shk * 0.02
+        local offset = CFrame.new(sx, sy, 0) * CFrame.Angles(pitch, 0, rz)
+        base = base * offset
     end
-    -- if t == 0: do nothing, camera stays fully free
+
+    cam.CFrame = base
+end
+
+local function addRecoilKick()
+    local now = tick()
+    if now - lastShot > 0.08 then
+        shakeSeed = (shakeSeed + 1) % 100
+    end
+    lastShot = now
+    recoilPitch = math.min(recoilPitch + 0.035, 0.35)
+end
+
+local function recoverRecoil(dt)
+    if recoilPitch <= 0 then return end
+    local ms = math.max(S.silentaim.recoilRecoverMs, 10) / 1000
+    recoilPitch = math.max(0, recoilPitch - (recoilPitch / ms) * dt)
+    if recoilPitch < 0.0005 then recoilPitch = 0 end
 end
 
 local function startAim()
@@ -448,12 +482,12 @@ local function stopAim()
     if S.silentaim.holdOnReleaseMs > 0 then
         releaseDeadline = tick() + S.silentaim.holdOnReleaseMs / 1000
     end
-    -- no restoreCamera: camera stays where it is, no rollback jitter
 end
 
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled then
         aimHold = true
+        addRecoilKick()
         startAim()
     end
 end)
@@ -465,8 +499,8 @@ connect(U.InputEnded, function(input)
     end
 end)
 
--- Single RenderStepped, single apply per frame.
-connect(R.RenderStepped, function()
+connect(R.RenderStepped, function(dt)
+    recoverRecoil(dt)
     if not S.silentaim.enabled then return end
     if aimHold then
         local target = findBestTarget()
@@ -760,7 +794,7 @@ makeComponent("Скелет", 50, S.skeleton)
 makeComponent("Обводка головы", 124, S.head)
 makeComponent("Направление взгляда", 198, S.direction)
 
-local aimCard = card(272, 288)
+local aimCard = card(272, 352)
 label(aimCard, "SilentAIM (Camera)", 12, 1, 240, 30, 14, C.text, true)
 makeSwitch(aimCard, 5, S.silentaim.enabled, function(value)
     S.silentaim.enabled = value
@@ -808,15 +842,30 @@ makeSlider(aimCard, 134, S.silentaim.holdOnReleaseMs, 0, 200, true,
     function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
     function(v) S.silentaim.holdOnReleaseMs = v end)
 
-label(aimCard, "Прозрачность FOV", 12, 166, 130, 25, 12, C.muted)
-makeSlider(aimCard, 166, S.silentaim.transparency, 0, 1, false,
+label(aimCard, "Отдача", 12, 166, 100, 25, 12, C.muted)
+makeSlider(aimCard, 166, S.silentaim.recoil, 0, 1, false,
+    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
+    function(v) S.silentaim.recoil = v end)
+
+label(aimCard, "Тряска", 12, 198, 100, 25, 12, C.muted)
+makeSlider(aimCard, 198, S.silentaim.shake, 0, 1, false,
+    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
+    function(v) S.silentaim.shake = v end)
+
+label(aimCard, "Восстановление", 12, 230, 120, 25, 12, C.muted)
+makeSlider(aimCard, 230, S.silentaim.recoilRecoverMs, 20, 500, true,
+    function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
+    function(v) S.silentaim.recoilRecoverMs = v end)
+
+label(aimCard, "Прозрачность FOV", 12, 262, 130, 25, 12, C.muted)
+makeSlider(aimCard, 262, S.silentaim.transparency, 0, 1, false,
     function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
     function(v)
         S.silentaim.transparency = v
         fovStroke.Transparency = v
     end)
-label(aimCard, "Показывать круг FOV", 12, 198, 180, 25, 12, C.muted)
-makeSwitch(aimCard, 199, S.silentaim.showFov, function(value)
+label(aimCard, "Показывать круг FOV", 12, 294, 180, 25, 12, C.muted)
+makeSwitch(aimCard, 295, S.silentaim.showFov, function(value)
     S.silentaim.showFov = value
     updateFovVisual()
 end)
@@ -858,9 +907,9 @@ local function makeBind(title, y, field)
     end)
 end
 
-makeBind("Клавиша меню", 572, "menuKey")
-makeBind("Клавиша ESP", 620, "espKey")
-makeBind("Клавиша SilentAIM", 668, "aimKey")
+makeBind("Клавиша меню", 636, "menuKey")
+makeBind("Клавиша ESP", 684, "espKey")
+makeBind("Клавиша SilentAIM", 732, "aimKey")
 
 local function setMenuVisible(value)
     panel.Visible = value
