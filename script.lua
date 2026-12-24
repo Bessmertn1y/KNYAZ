@@ -1,4 +1,4 @@
--- language: Luau, file: CHILE_PROJECT_Optimized2.lua, target: Roblox LocalScript (StarterPlayerScripts)
+-- language: Luau, file: CHILE_PROJECT_Noclip.lua, target: Roblox LocalScript (StarterPlayerScripts)
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
 local R = game:GetService("RunService")
@@ -14,6 +14,8 @@ end
 
 local S = {
     enabled = false,
+    noclip = false,
+    noclipKey = Enum.KeyCode.F3,
     menuKey = Enum.KeyCode.RightShift,
     espKey  = Enum.KeyCode.F1,
     aimKey  = Enum.KeyCode.F2,
@@ -49,7 +51,9 @@ local releaseDeadline = 0
 local silentBlocked = false
 local preSnapCF = nil
 
--- кэши / тайминги
+local noclipOriginal = {}
+local noclipApplied = {}
+
 local frameCount = 0
 local lastRefresh = 0
 local lastBuildIndex = 0
@@ -62,7 +66,6 @@ local lastPingUpdate = 0
 local cachedPing = 0.04
 local cachedPlayerTeam = nil
 
--- кэш FOV-параметров камеры
 local cachedVpSize = Vector2.new(1, 1)
 local cachedFovRad = 1.0
 local cachedHalfH = 1
@@ -71,18 +74,17 @@ local cachedTargetTan = 0.1
 local cachedTargetAngle = 0.1
 local fovParamsDirty = true
 
--- кэш последнего aimPoint для Heartbeat
 local lastAimPoint = nil
 local lastAimGoal = nil
 
--- кэш проверки предметов
 local blockedToolCache = {}
 
 local state = {
     gui = nil, overlay = nil, fovFrame = nil, fovStroke = nil,
     panel = nil, panelScale = nil, scrollESP = nil, scrollCombo = nil,
     tabESP = nil, tabCombo = nil, bindButtons = {}, setMasterSwitch = nil,
-    activeSlider = nil, drag = nil, binding = nil, activeTab = "ESP"
+    activeSlider = nil, drag = nil, binding = nil, activeTab = "ESP",
+    noclipSwitch = nil
 }
 
 local function connect(signal, callback)
@@ -106,7 +108,6 @@ local function markFovDirty()
     fovParamsDirty = true
 end
 
--- обновление кэша FOV (вызывается раз в кадр при активном аиме и по изменениям настроек)
 local function updateFovCache()
     if not fovParamsDirty then return end
     fovParamsDirty = false
@@ -472,6 +473,65 @@ local function renderHead(cam, data)
     end
 end
 
+-- ══════════════════════════════════════════════════════════════════════════
+--  NOCLIP
+-- ══════════════════════════════════════════════════════════════════════════
+local function applyNoclipToPart(part)
+    if not part or not part:IsA("BasePart") then return end
+    if noclipOriginal[part] == nil then
+        noclipOriginal[part] = part.CanCollide
+    end
+    if part.CanCollide then
+        part.CanCollide = false
+        noclipApplied[part] = true
+    end
+end
+
+local function applyNoclipToCharacter(char)
+    if not char then return end
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then applyNoclipToPart(d) end
+    end
+end
+
+local function restoreNoclip()
+    for part in pairs(noclipApplied) do
+        if part and part.Parent then
+            local orig = noclipOriginal[part]
+            part.CanCollide = orig ~= nil and orig or true
+        end
+    end
+    table.clear(noclipApplied)
+    table.clear(noclipOriginal)
+end
+
+local function setNoclip(value)
+    S.noclip = value
+    if state.noclipSwitch then state.noclipSwitch(value) end
+    if value then
+        local char = LP.Character
+        if char then applyNoclipToCharacter(char) end
+    else
+        restoreNoclip()
+    end
+end
+
+local function toggleNoclip()
+    setNoclip(not S.noclip)
+end
+
+local noclipCharConn = nil
+local function bindNoclipCharacter(char)
+    if noclipCharConn then
+        noclipCharConn:Disconnect()
+        noclipCharConn = nil
+    end
+    if not char then return end
+    noclipCharConn = char.DescendantAdded:Connect(function(d)
+        if S.noclip and d:IsA("BasePart") then applyNoclipToPart(d) end
+    end)
+end
+
 -- BLOCK ITEMS
 local BLOCK_PATTERNS = {
     "m67", "frag", "grenade", "mk2", "m26", "rgd", "f1", "he grenade",
@@ -533,9 +593,7 @@ local function checkBlocked()
             end
         end
     end
-    if blocked ~= silentBlocked then
-        silentBlocked = blocked
-    end
+    if blocked ~= silentBlocked then silentBlocked = blocked end
     if blocked then
         aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
     end
@@ -570,6 +628,7 @@ local function bindCharacter(char)
         end
     end)
     checkBlocked()
+    bindNoclipCharacter(char)
 end
 
 LP.CharacterAdded:Connect(function(char) task.wait(0.2); bindCharacter(char) end)
@@ -858,7 +917,7 @@ local function buildGui()
         })
     end
 
-    local scrollESP = makeScroll(384)
+    local scrollESP = makeScroll(480)
     local scrollCombo = makeScroll(384)
     state.scrollESP = scrollESP
     state.scrollCombo = scrollCombo
@@ -984,6 +1043,12 @@ local function buildGui()
     makeComponent(scrollESP, "Обводка головы", 124, S.head)
     makeComponent(scrollESP, "Направление взгляда", 198, S.direction)
 
+    local noclipRow = card(scrollESP, 272, 47)
+    label(noclipRow, "Проход сквозь стены", 12, 0, 250, 47, 14, C.text, true)
+    state.noclipSwitch = makeSwitch(noclipRow, 12, S.noclip, function(value)
+        setNoclip(value)
+    end)
+
     local function makeBind(parent, title, y, field)
         local row = card(parent, y, 42)
         label(row, title, 12, 0, 200, 42, 13, C.text, true)
@@ -1001,8 +1066,9 @@ local function buildGui()
         end)
     end
 
-    makeBind(scrollESP, "Клавиша меню", 272, "menuKey")
-    makeBind(scrollESP, "Клавиша ESP", 320, "espKey")
+    makeBind(scrollESP, "Клавиша Noclip", 327, "noclipKey")
+    makeBind(scrollESP, "Клавиша меню", 375, "menuKey")
+    makeBind(scrollESP, "Клавиша ESP", 423, "espKey")
 
     local aimCard = card(scrollCombo, 0, 270)
     label(aimCard, "SilentAIM (Camera)", 12, 1, 240, 30, 14, C.text, true)
@@ -1171,6 +1237,8 @@ connect(U.InputBegan, function(input)
     elseif key == S.aimKey then
         S.silentaim.enabled = not S.silentaim.enabled
         updateFovVisual()
+    elseif key == S.noclipKey then
+        toggleNoclip()
     end
 end)
 
@@ -1223,7 +1291,7 @@ connect(R.RenderStepped, function()
     if aimHold then frameOrigin = nil end
 end)
 
--- Heartbeat second-pass snap (использует кэшированный aimPoint)
+-- Heartbeat second-pass snap
 connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
@@ -1267,6 +1335,20 @@ connect(R.RenderStepped, function()
     updateFovVisual()
 end)
 
+-- NOCLIP tick
+connect(R.RenderStepped, function()
+    if not S.noclip then return end
+    local char = LP.Character
+    if not char then return end
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") and d.CanCollide then
+            if noclipOriginal[d] == nil then noclipOriginal[d] = true end
+            d.CanCollide = false
+            noclipApplied[d] = true
+        end
+    end
+end)
+
 -- auto heal
 local function resetTransient()
     aiming = false
@@ -1307,9 +1389,13 @@ LP.CharacterAdded:Connect(function(char)
     cachedPlayerTeam = LP.Team
     resetTransient()
     bindCharacter(char)
+    if S.noclip then task.defer(function() applyNoclipToCharacter(char) end) end
     if not state.gui or not state.gui.Parent then rebuild() end
 end)
-LP.CharacterRemoving:Connect(function() resetTransient() end)
+LP.CharacterRemoving:Connect(function()
+    if S.noclip then restoreNoclip() end
+    resetTransient()
+end)
 
 PG.ChildRemoved:Connect(function(child)
     if child == state.gui then task.defer(rebuild) end
