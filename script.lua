@@ -2,8 +2,8 @@
 -- Меню — как в прошлом билде (без изменений логики).
 -- ДОБАВЛЕНО: виджет активных функций в правом верхнем углу, с отступом 16 px от краёв.
 -- Показывает строки только для включённых функций: ESP / Скелет / Голова / Взгляд / SilentAIM / NoClip / Полёт.
+-- ДОБАВЛЕНО: клиентский ключ-гейт — меню скрыто до ввода ключа CHILE-SAN-DIEGO-2027.
 -- Логика ESP, SilentAIM, NoClip, Fly, блокировки предметов, ввода — НЕ ТРОНУТА.
--- ДОБАВЛЕНО: клиентский ключ-гейт — меню скрыто до ввода ключа CHILE-SAN-DIEGO-2025.
 
 local P = game:GetService("Players")
 local U = game:GetService("UserInputService")
@@ -135,11 +135,9 @@ local noclipRootOrig = nil
 local UNLOCKED = false
 local VALID_KEY = "CHILE-SAN-DIEGO-2027"
 local keyGate = nil
-local menuPanelRef = nil
 local keyInput = nil
 local keyButton = nil
 local keyHint = nil
-local keyErrorUntil = 0
 
 -- кэши / тайминги
 local frameCount = 0
@@ -960,8 +958,8 @@ local function rebuildActiveHUD()
     if S.noclip then
         table.insert(entries, {"NoClip", Color3.fromRGB(248, 162, 218)})
     end
-
     if S.fly then table.insert(entries, {"Полёт", Color3.fromRGB(100, 245, 191)}) end
+
     local rowH = 26
     local gap = 4
     local total = #entries
@@ -1125,7 +1123,7 @@ local function attachFlight(gui)
 end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  КЛЮЧ-ГЕЙТ (новое): панель активации до ввода VALID_KEY
+--  КЛЮЧ-ГЕЙТ (CHILE-SAN-DIEGO-2027)
 -- ══════════════════════════════════════════════════════════════════════════
 local function buildKeyGate(gui)
     local gate = make("Frame", gui, {
@@ -1145,7 +1143,6 @@ local function buildKeyGate(gui)
             ColorSequenceKeypoint.new(1, C.panel),
         }),
     })
-    -- тень внутри gate
     make("ImageLabel", gate, {
         Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
         Size = UDim2.fromOffset(420, 250), BackgroundTransparency = 1,
@@ -1197,7 +1194,6 @@ local function buildKeyGate(gui)
         TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
     })
     keyHint = hint
-
     keyGate = gate
     return gate
 end
@@ -1210,7 +1206,7 @@ local function tryUnlock()
         UNLOCKED = true
         if keyGate then keyGate:Destroy(); keyGate = nil end
         if state.panel then state.panel.Visible = true end
-        keyHint = nil; keyInput = nil; keyButton = nil
+        keyHint, keyInput, keyButton = nil, nil, nil
         updateActiveHUD()
     else
         if keyHint then keyHint.Text = "Неверный ключ" end
@@ -1279,7 +1275,6 @@ local function buildGui()
     local panelScale = make("UIScale", panel, {Scale = 1})
     state.panel = panel
     state.panelScale = panelScale
-    menuPanelRef = panel
 
     local function round(obj, radius) make("UICorner", obj, {CornerRadius = UDim.new(0, radius)}) end
     local function border(obj, color, transparency)
@@ -1646,7 +1641,6 @@ local function buildGui()
 
     makeBind(scrollCombo, "Клавиша SilentAIM", 282, "aimKey")
 
-    -- Fly-карточка в Combo (новая, чтобы F-биндер и скорость были доступны)
     local flyCard = card(scrollCombo, 330, 86, C.esp_acc)
     label(flyCard, "Полёт (Fly)", 18, 2, 240, 30, 14, C.text, true)
     makeSwitch(flyCard, 4, S.fly, function(value) setFlight(value) end)
@@ -1732,13 +1726,12 @@ local function buildGui()
         end
     end)
 
-    -- блокируем меню до ввода ключа
     if not UNLOCKED then
         lockMenu(panel)
     end
 end
 
--- input (не тронут, кроме добавленного вызова updateActiveHUD после переключений и проверки UNLOCKED)
+-- input (не тронут, кроме вызова updateActiveHUD и проверки UNLOCKED)
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
         if not UNLOCKED then return end
@@ -1910,6 +1903,8 @@ local function resetTransient()
     clear()
     table.clear(tracked)
     table.clear(blockedToolCache)
+    table.clear(charConnections)
+    table.clear(toolConnections)
     for _, x in ipairs(workspace:GetDescendants()) do
         if x:IsA("Humanoid") then tracked[x] = true end
     end
@@ -1933,6 +1928,7 @@ local function rebuild()
     state.lastActiveSig = ""
     state.activeHUD = nil
     state.activeRows = {}
+    UNLOCKED = false
     buildGui()
     rebuildActiveHUD()
 end
