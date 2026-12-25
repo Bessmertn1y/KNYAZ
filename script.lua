@@ -42,6 +42,67 @@ local S = {
     }
 }
 
+local saveSettings
+do
+    local json = game:GetService("HttpService")
+    local path = "CHILE_Aurora_Duo_" .. tostring(LP.UserId) .. ".json"
+    local available = type(readfile) == "function" and type(writefile) == "function"
+    local limits = {fov={20,600},holdOnReleaseMs={0,200}}
+    local function copy(src, dst)
+        for k, default in pairs(dst) do
+            local v = src[k]
+            if typeof(default) == "table" then
+                if type(v) == "table" then copy(v,default) end
+            elseif typeof(default) == "EnumItem" then
+                if type(v) == "string" then
+                    local ok,key = pcall(function() return Enum.KeyCode[v] end)
+                    if ok and typeof(key) == "EnumItem" and key ~= Enum.KeyCode.Unknown then dst[k]=key end
+                end
+            elseif type(default) == "boolean" and type(v) == "boolean" then
+                dst[k]=v
+            elseif type(default) == "number" and type(v) == "number" and v == v then
+                local range=limits[k]
+                dst[k]=range and math.clamp(math.floor(v+0.5),range[1],range[2]) or math.clamp(v,0,1)
+            end
+        end
+    end
+    local function pack(t)
+        local result={}
+        for k,v in pairs(t) do
+            if typeof(v)=="EnumItem" then result[k]=v.Name
+            elseif type(v)=="table" then result[k]=pack(v)
+            else result[k]=v end
+        end
+        return result
+    end
+    if available then
+        local ok,data=pcall(readfile,path)
+        if ok then
+            local valid,config=pcall(function() return json:JSONDecode(data) end)
+            if valid and type(config)=="table" then copy(config,S)
+            else warn("CHILE: повреждён файл настроек. Использованы стандартные значения.") end
+        end
+    else
+        warn("CHILE: для сохранения настроек нужны readfile и writefile.")
+    end
+    local busy,dirty,reported=false,false,false
+    saveSettings=function()
+        if not available then return end
+        dirty=true
+        if busy then return end
+        busy=true
+        repeat
+            dirty=false
+            local ok=pcall(function() writefile(path,json:JSONEncode(pack(S))) end)
+            if not ok and not reported then
+                reported=true
+                warn("CHILE: не удалось записать настройки.")
+            end
+        until not dirty
+        busy=false
+    end
+end
+
 local WHITE = Color3.new(1, 1, 1)
 local BLUE  = Color3.fromRGB(0, 130, 255)
 local RED   = Color3.fromRGB(255, 40, 40)
@@ -773,6 +834,11 @@ local function applyCamera(target)
     end
 end
 
+local function clearAimHold()
+    aiming, aimHold, aimPart, releaseDeadline = false, false, nil, 0
+    frameOrigin, preSnapCF, lastAimPoint, lastAimGoal = nil, nil, nil, nil
+end
+
 local function startAim()
     if silentBlocked then return end
     if not S.silentaim.enabled then return end
@@ -788,11 +854,14 @@ local function startAim()
 end
 
 local function stopAim()
-    aiming = false
-    frameOrigin = nil
-    preSnapCF = nil
-    if S.silentaim.holdOnReleaseMs > 0 then
-        releaseDeadline = tick() + S.silentaim.holdOnReleaseMs / 1000
+    if not aimHold then return end
+    aimHold = false
+    frameOrigin, preSnapCF = nil, nil
+    local ms = S.silentaim.holdOnReleaseMs
+    if ms > 0 and aiming and aimPart and aimPart.Parent and S.silentaim.enabled and not silentBlocked then
+        releaseDeadline = tick() + ms / 1000
+    else
+        clearAimHold()
     end
 end
 
@@ -1108,6 +1177,7 @@ local function buildGui()
             local nextValue = not current
             changed(nextValue)
             set(nextValue)
+            saveSettings()
         end)
         return set
     end
@@ -1241,7 +1311,7 @@ local function buildGui()
         S.silentaim.enabled = value
         updateFovVisual()
         updateActiveHUD()
-        if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil end
+        if not value then clearAimHold() end
     end)
     label(aimCard, "FOV (px)", 18, 40, 100, 25, 12, C.muted)
     makeSlider(aimCard, 40, S.silentaim.fov, 20, 600, true,
@@ -1364,6 +1434,7 @@ local function buildGui()
     page(state.activeTab)
 
     local function setMenuVisible(value)
+        if not value and state.activeSlider then saveSettings() end
         panel.Visible = value
         state.binding, state.activeSlider, state.drag = nil, nil, nil
         refreshBinds()
@@ -1414,6 +1485,7 @@ local function buildGui()
 
     connect(U.InputEnded, function(input)
         if state.activeSlider and (input == state.activeSlider.input or (state.activeSlider.kind == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+            saveSettings()
             state.activeSlider = nil
         end
         if state.drag and (input == state.drag.input or (state.drag.kind == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
@@ -1425,8 +1497,8 @@ end
 -- input (не тронут, кроме добавленного вызова updateActiveHUD после переключений)
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
+        clearAimHold()
         aimHold = true
-        frameOrigin = nil
         startAim()
     end
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
@@ -1444,39 +1516,44 @@ connect(U.InputBegan, function(input)
             return
         end
         S[state.binding] = key
+        saveSettings()
         state.binding = nil
         refreshBinds()
         return
     end
     if U:GetFocusedTextBox() then return end
     if key == S.menuKey then
+        if state.activeSlider then saveSettings() end
         if state.panel then state.panel.Visible = not state.panel.Visible end
         state.binding, state.activeSlider, state.drag = nil, nil, nil
         refreshBinds()
     elseif key == S.espKey then
         S.enabled = not S.enabled
+        saveSettings()
         if state.overlay then state.overlay.Visible = S.enabled end
         if state.setMasterSwitch then state.setMasterSwitch(S.enabled) end
         refresh()
         updateActiveHUD()
     elseif key == S.aimKey then
         S.silentaim.enabled = not S.silentaim.enabled
+        saveSettings()
+        if not S.silentaim.enabled then clearAimHold() end
         updateFovVisual()
         updateActiveHUD()
     elseif key == S.noclipKey then
         toggleNoclip()
+        saveSettings()
         updateActiveHUD()
     end
 end)
 
 connect(U.InputEnded, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 then
-        aimHold = false
         stopAim()
     end
 end)
 
--- SilentAIM tick (не тронут)
+-- SilentAIM tick
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
     local cam = workspace.CurrentCamera
@@ -1505,14 +1582,12 @@ connect(R.RenderStepped, function()
             end
         end
     elseif aiming and releaseDeadline > 0 then
-        if now >= releaseDeadline then
-            releaseDeadline = 0
-            aiming = false
-            frameOrigin = nil
-            preSnapCF = nil
-            lastAimPoint = nil
+        if now >= releaseDeadline or not aimPart or not aimPart.Parent then
+            clearAimHold()
         else
-            if aimPart and aimPart.Parent then applyCamera(aimPart) end
+            frameOrigin = nil
+            applyCamera(aimPart)
+            frameOrigin = nil
         end
     end
     if aimHold then frameOrigin = nil end
@@ -1637,6 +1712,9 @@ end)
 
 buildGui()
 rebuildActiveHUD()
+if S.noclip then setNoclip(true) end
+if S.enabled then refresh() end
+updateFovVisual()
 
 task.spawn(function()
     while running do
