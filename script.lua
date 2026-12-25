@@ -132,8 +132,19 @@ local noclipRootPart = nil
 local noclipRootOrig = nil
 
 -- КЛЮЧ-ГЕЙТ
-local UNLOCKED = false
 local VALID_KEY = "CHILE-SAN-DIEGO-2027"
+local activationPath = "CHILE_Aurora_Access_" .. tostring(LP.UserId) .. ".txt"
+local function loadSavedActivation()
+    if type(readfile) ~= "function" then return false end
+    local ok, stored = pcall(readfile, activationPath)
+    return ok and type(stored) == "string" and stored == VALID_KEY
+end
+local function saveActivation(value)
+    if value == VALID_KEY and type(writefile) == "function" then
+        pcall(writefile, activationPath, value)
+    end
+end
+local UNLOCKED = loadSavedActivation()
 local keyGate = nil
 local keyInput = nil
 local keyButton = nil
@@ -1204,6 +1215,7 @@ local function tryUnlock()
     entered = entered:match("^%s*(.-)%s*$")
     if entered == VALID_KEY then
         UNLOCKED = true
+        saveActivation(entered)
         if keyGate then keyGate:Destroy(); keyGate = nil end
         if state.showMenu then state.showMenu() elseif state.panel then state.panel.Visible = true end
         keyHint, keyInput, keyButton = nil, nil, nil
@@ -1316,7 +1328,7 @@ local function playStartupIntro(gui,finished)
         round(flake,6)
         flakes[i]=flake
     end
-    local countdown=caption(card,"До активации: "..INTRO_DURATION.." с",14,UDim2.fromOffset(16,429),
+    local countdown=caption(card,"До открытия меню: "..INTRO_DURATION.." с",14,UDim2.fromOffset(16,429),
         UDim2.fromOffset(394,31),ice,93)
     local track=make("Frame",card,{Position=UDim2.fromOffset(26,471),Size=UDim2.fromOffset(374,5),
         BackgroundColor3=rgb(39,54,75),BorderSizePixel=0,ZIndex=92,ClipsDescendants=true})
@@ -1338,7 +1350,7 @@ local function playStartupIntro(gui,finished)
         local fraction=age/INTRO_DURATION
         local remaining=math.ceil(math.max(0,INTRO_DURATION-age))
         if remaining~=lastSeconds then
-            countdown.Text="До активации: "..remaining.." с"
+            countdown.Text="До открытия меню: "..remaining.." с"
             lastSeconds=remaining
         end
         local fadeIn=smooth(age/0.32)
@@ -1791,10 +1803,9 @@ local function buildGui()
     connect(tabESP.Activated, function() setTab("ESP") end)
     connect(tabCombo.Activated, function() setTab("Combo") end)
     refreshTabs()
-    local showing,progress=UNLOCKED,0
-    local introActive=not introShown
-    introShown=true
-    if introActive then panel.Visible=false end
+    local showing,progress=false,0
+    local introActive=false
+    panel.Visible=false
     local hue,elapsed=0.47,0
     local function setMenuVisible(value)
         if value and (not UNLOCKED or introActive) then return end
@@ -1803,7 +1814,23 @@ local function buildGui()
         state.binding, state.activeSlider, state.drag = nil, nil, nil
         refreshBinds()
     end
-    state.showMenu=function() setMenuVisible(true) end
+    state.showMenu=function()
+        if not UNLOCKED or introActive or not panel.Parent or state.gui~=gui then return end
+        if introShown then
+            setMenuVisible(true)
+            return
+        end
+        introShown=true
+        introActive=true
+        showing=false
+        panel.Visible=false
+        playStartupIntro(gui,function()
+            introActive=false
+            if UNLOCKED and state.gui==gui and gui.Parent and panel.Parent then
+                setMenuVisible(true)
+            end
+        end)
+    end
     state.toggleMenu=function() setMenuVisible(not showing) end
     connect(close.Activated, function() setMenuVisible(false) end)
     connect(R.RenderStepped,function(dt)
@@ -1874,18 +1901,9 @@ local function buildGui()
         end
     end)
 
-    if introActive then
-        playStartupIntro(gui,function()
-            introActive=false
-            if state.gui==gui and gui.Parent and panel.Parent then
-                if UNLOCKED then
-                    setMenuVisible(true)
-                else
-                    lockMenu(panel)
-                end
-            end
-        end)
-    elseif not UNLOCKED then
+    if UNLOCKED then
+        state.showMenu()
+    else
         lockMenu(panel)
     end
 end
@@ -2087,7 +2105,8 @@ local function rebuild()
     state.lastActiveSig = ""
     state.activeHUD = nil
     state.activeRows = {}
-    UNLOCKED = false
+    keyGate, keyHint, keyInput, keyButton = nil, nil, nil, nil
+    UNLOCKED = UNLOCKED or loadSavedActivation()
     buildGui()
     rebuildActiveHUD()
 end
