@@ -1171,7 +1171,7 @@ local function attachFlight(gui)
 end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  КЛЮЧ-ГЕЙТ (CHILE-SAN-DIEGO-2027)
+--  КЛЮЧ-ГЕЙТ
 -- ══════════════════════════════════════════════════════════════════════════
 local function buildKeyGate(gui)
     local gate = make("Frame", gui, {
@@ -1484,6 +1484,47 @@ local function buildGui()
         if r then round(o,r) end
         return o
     end
+    -- Ripple Effect: purely decorative, relative coordinates respect UIScale.
+    local function addRipple(button,radius)
+        local layer=make("Frame",button,{
+            Name="RippleLayer",Size=UDim2.fromScale(1,1),
+            BackgroundTransparency=1,BorderSizePixel=0,ClipsDescendants=true,
+            Active=false,ZIndex=button.ZIndex+1,
+        })
+        round(layer,radius or 8)
+        local current
+        connect(button.Activated,function(input)
+            if not button.Parent or not layer.Parent then return end
+            local size=button.AbsoluteSize
+            if size.X<=0 or size.Y<=0 then return end
+            local x,y=0.5,0.5
+            if input and (input.UserInputType==Enum.UserInputType.MouseButton1
+                or input.UserInputType==Enum.UserInputType.Touch) then
+                local pos=button.AbsolutePosition
+                x=math.clamp((input.Position.X-pos.X)/size.X,0,1)
+                y=math.clamp((input.Position.Y-pos.Y)/size.Y,0,1)
+            end
+            -- One ripple per button: rapid presses never accumulate layers.
+            if current then current:Destroy() end
+            local diameter=2*math.sqrt(size.X^2+size.Y^2)
+            local ring=make("Frame",layer,{
+                Name="Ripple",Position=UDim2.fromScale(x,y),AnchorPoint=Vector2.new(0.5,0.5),
+                Size=UDim2.fromScale(0,0),BackgroundColor3=white,
+                BackgroundTransparency=0.72,BorderSizePixel=0,Active=false,ZIndex=layer.ZIndex,
+            })
+            make("UICorner",ring,{CornerRadius=UDim.new(1,0)})
+            current=ring
+            local tween=T:Create(ring,TweenInfo.new(0.42,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{
+                Size=UDim2.fromScale(diameter/size.X,diameter/size.Y),
+                BackgroundTransparency=1,
+            })
+            tween:Play()
+            task.delay(0.45,function()
+                if current==ring then current=nil end
+                if ring.Parent then ring:Destroy() end
+            end)
+        end)
+    end
     local function glow(obj,angle)
         local g=make("UIGradient",obj,{Rotation=angle})
         tint(function(u,v) local k=ColorSequenceKeypoint.new
@@ -1517,7 +1558,20 @@ local function buildGui()
     local close=make("TextButton",header,{Text="×",Font=Enum.Font.Gotham,TextSize=22,
         TextColor3=C.muted,BackgroundTransparency=1,Position=UDim2.fromOffset(WIDTH-49,15),
         Size=UDim2.fromOffset(36,36),ZIndex=24})
-    box(panel,0,66,WIDTH,1,rgb(34,40,54),21)
+    addRipple(close,8)
+    local separator=box(panel,0,66,WIDTH,1,rgb(34,40,54),21)
+    -- Seasonal theme is enabled by default; switch back to original Aurora whenever desired.
+    local winterEnabled=true
+    local themeButton=make("TextButton",panel,{
+        Text="❄  Зимняя",TextSize=12,Font=Enum.Font.GothamMedium,
+        TextColor3=rgb(208,240,255),BackgroundColor3=rgb(23,37,55),
+        BorderSizePixel=0,AutoButtonColor=false,Position=UDim2.fromOffset(WIDTH-174,83),
+        Size=UDim2.fromOffset(146,30),ZIndex=23,
+    })
+    round(themeButton,9)
+    make("UIStroke",themeButton,{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,
+        Color=rgb(116,191,225),Thickness=1,Transparency=0.55})
+    addRipple(themeButton,9)
     local function tab(text,x,y,w)
         local t=make("TextButton",panel,{Text=text,TextSize=16,Font=Enum.Font.GothamMedium,
             BackgroundTransparency=1,TextColor3=C.muted,Position=UDim2.fromOffset(x,y),
@@ -1525,6 +1579,7 @@ local function buildGui()
         local line=box(t,0,42,w,3,white,23,2)
         line.Name="Indicator"
         glow(line,0)
+        addRipple(t,8)
         return t
     end
     local tabESP=tab("ESP",28,77,54)
@@ -1552,6 +1607,7 @@ local function buildGui()
         })
         round(switch, 13)
         border(switch, C.border, 0.35)
+        addRipple(switch,13)
         local knob = make("Frame", switch, {
             Size = UDim2.fromOffset(20, 20), BackgroundColor3 = C.text,
             BorderSizePixel = 0, ZIndex = 24, Active = false
@@ -1690,6 +1746,7 @@ local function buildGui()
         make("UIPadding",button,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
         round(button, 8)
         make("UIStroke",button,{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=C.bind_bd,Thickness=1,Transparency=0.3})
+        addRipple(button,8)
         state.bindButtons[field] = button
         connect(button.Activated, function()
             state.binding = (state.binding == field) and nil or field
@@ -1809,6 +1866,56 @@ local function buildGui()
         end
         make("UIGradient",col,{Rotation=90,Color=ColorSequence.new(points)})
     end
+    -- A light snowfall overlays only the header artwork, never the controls.
+    local snowLayer=make("Frame",banner,{
+        Name="WinterSnow",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+        BorderSizePixel=0,ClipsDescendants=true,Active=false,ZIndex=21,
+    })
+    local snowflakes={}
+    local snowTime=0
+    for i=1,24 do
+        local size=2+(i%3)
+        local flake=make("Frame",snowLayer,{
+            Size=UDim2.fromOffset(size,size),BackgroundColor3=rgb(225,247,255),
+            BackgroundTransparency=0.26+(i%5)*0.11,BorderSizePixel=0,
+            Active=false,ZIndex=22,
+        })
+        round(flake,6)
+        snowflakes[i]=flake
+    end
+    local frost=make("Frame",separator,{
+        Size=UDim2.fromScale(1,1),BackgroundColor3=white,BorderSizePixel=0,
+        Active=false,ZIndex=22,
+    })
+    make("UIGradient",frost,{
+        Color=ColorSequence.new({ColorSequenceKeypoint.new(0,rgb(34,40,54)),
+            ColorSequenceKeypoint.new(0.5,rgb(140,227,255)),
+            ColorSequenceKeypoint.new(1,rgb(34,40,54))}),
+        Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0.8),
+            NumberSequenceKeypoint.new(0.5,0.12),NumberSequenceKeypoint.new(1,0.8)}),
+    })
+    local function updateSnow(dt)
+        if not winterEnabled then return end
+        snowTime=snowTime+dt
+        for i,flake in ipairs(snowflakes) do
+            local x=((i*0.61803398875)+math.sin(snowTime*0.72+i)*0.028)%1
+            local y=((i*0.437289)+snowTime*(0.12+(i%5)*0.022))%1
+            flake.Position=UDim2.fromScale(x,y)
+        end
+    end
+    local function applySeason()
+        snowLayer.Visible=winterEnabled
+        frost.Visible=winterEnabled
+        themeButton.Text=winterEnabled and "❄  Зимняя" or "Aurora"
+        themeButton.BackgroundColor3=winterEnabled and rgb(23,37,55) or C.card
+        themeButton.TextColor3=winterEnabled and rgb(208,240,255) or C.muted
+    end
+    connect(themeButton.Activated,function()
+        winterEnabled=not winterEnabled
+        applySeason()
+    end)
+    applySeason()
+    updateSnow(0)
     local anims={}
     local function sync()
         for _,t in ipairs(anims) do
@@ -1892,9 +1999,16 @@ local function buildGui()
         elapsed=elapsed+dt
         if elapsed<1/30 then return end
         hue=(hue+elapsed/12)%1
+        updateSnow(elapsed)
         elapsed=0
-        C.accent=Color3.fromHSV(hue,0.55,1)
-        C.accent2=Color3.fromHSV((hue+0.23)%1,0.48,1)
+        if winterEnabled then
+            local phase=(math.sin(snowTime*0.72)+1)*0.5
+            C.accent=rgb(99,245,236):Lerp(rgb(153,204,255),phase)
+            C.accent2=rgb(186,151,255):Lerp(rgb(191,238,255),phase)
+        else
+            C.accent=Color3.fromHSV(hue,0.55,1)
+            C.accent2=Color3.fromHSV((hue+0.23)%1,0.48,1)
+        end
         for _,paint in ipairs(painters) do paint(C.accent,C.accent2) end
     end)
 
