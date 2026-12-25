@@ -1112,87 +1112,6 @@ local function attachFlight(gui)
     end)
 end
 
-local function kyivClock(epoch)
-    local d=os.date("!*t",epoch)
-    local summer=d.month>3 and d.month<10
-    if d.month==3 or d.month==10 then
-        local sunday=d.day-(d.wday-1)
-        local passed=sunday>=25 and (d.wday~=1 or d.hour>=1)
-        summer=(d.month==3 and passed) or (d.month==10 and not passed)
-    end
-    return os.date("!%H:%M:%S",epoch+(summer and 10800 or 7200))
-end
-
-local function buildWatermark(gui)
-    local bar=make("Frame",gui,{Name="Watermark",AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,0,62),
-        Size=UDim2.fromOffset(395,34),BackgroundColor3=Color3.fromRGB(16,20,33),
-        BackgroundTransparency=0.09,BorderSizePixel=0,ZIndex=10})
-    local scale=make("UIScale",bar,{Scale=1})
-    make("UICorner",bar,{CornerRadius=UDim.new(0,11)})
-    local rim=make("UIStroke",bar,{Color=Color3.new(1,1,1),Thickness=1,Transparency=0.32})
-    local mint=Color3.fromRGB(104,242,222)
-    local violet=Color3.fromRGB(185,153,255)
-    make("UIGradient",rim,{Color=ColorSequence.new(mint,violet),Rotation=16})
-    local function cell(x,w,str,color)
-        return make("TextLabel",bar,{Position=UDim2.fromOffset(x,0),Size=UDim2.fromOffset(w,34),
-            BackgroundTransparency=1,Text=str,TextSize=12,TextColor3=color,
-            Font=Enum.Font.GothamBold,ZIndex=11})
-    end
-    cell(5,118,"CHILE PROJECT",mint)
-    local fps=cell(124,76,"— FPS",C.text)
-    local ping=cell(201,80,"— мс",C.text)
-    local clock=cell(282,108,"",violet)
-    for _,x in ipairs({123,200,281}) do
-        make("Frame",bar,{Position=UDim2.fromOffset(x,10),Size=UDim2.fromOffset(1,14),
-            BackgroundColor3=C.border,BorderSizePixel=0,ZIndex=11})
-    end
-    local stats=game:GetService("Stats")
-    local function validNumber(value)
-        return type(value)=="number" and value==value and value>=0 and value<math.huge
-    end
-    local function readPing()
-        local ok,value=pcall(function()
-            local network=stats:FindFirstChild("Network")
-            local items=network and network:FindFirstChild("ServerStatsItem")
-            local item=items and items:FindFirstChild("Data Ping")
-            return item and item:GetValue()
-        end)
-        if ok and validNumber(value) then return value,"data" end
-        ok,value=pcall(function() return LP:GetNetworkPing() end)
-        if ok and validNumber(value) then return value*1000,"network" end
-        return nil
-    end
-    local function refreshMark()
-        clock.Text=kyivClock(os.time())
-        local value,source=readPing()
-        ping.Text=value and string.format("%d мс",math.floor(value+0.5)) or "— мс"
-        ping:SetAttribute("PingSource",source)
-        local cam=workspace.CurrentCamera
-        if cam then scale.Scale=math.clamp((cam.ViewportSize.X-32)/395,0.4,1) end
-    end
-    refreshMark()
-    local frames,frameTimeSum,frameSamples=0,0,0
-    local sampleStart=workspace:GetServerTimeNow()
-    local link=connect(R.RenderStepped,function()
-        frames=frames+1
-        local ok,value=pcall(function() return stats.FrameTime end)
-        if ok and validNumber(value) and value>0 then
-            frameTimeSum=frameTimeSum+value
-            frameSamples=frameSamples+1
-        end
-        local now=workspace:GetServerTimeNow()
-        local elapsed=now-sampleStart
-        if elapsed>=0.5 then
-            local rate=frameSamples>0 and frameSamples/frameTimeSum or frames/elapsed
-            fps.Text=string.format("%d FPS",math.floor(rate+0.5))
-            frames,frameTimeSum,frameSamples=0,0,0
-            sampleStart=now
-            refreshMark()
-        end
-    end)
-    bar.Destroying:Connect(function() link:Disconnect() end)
-end
-
 local function buildGui()
     table.clear(state.bindButtons)
     state.activeSlider = nil
@@ -1204,7 +1123,6 @@ local function buildGui()
     })
     pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
     state.gui = gui
-    buildWatermark(gui)
     attachFlight(gui)
 
     local overlay = make("Frame", gui, {
