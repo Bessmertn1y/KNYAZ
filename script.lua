@@ -11,6 +11,176 @@ local T = game:GetService("TweenService")
 local LP = P.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
+-- Local access check: CHILE Admin must be running on this PC.
+do
+    local HTTP = game:GetService("HttpService")
+    local endpoint = "http://127.0.0.1:8765/api/verify"
+    local transport = type(request) == "function" and request
+        or (type(http_request) == "function" and http_request)
+        or nil
+    local name = "CHILE Access"
+    local previous = PG:FindFirstChild(name)
+    if previous then previous:Destroy() end
+
+    local screen = Instance.new("ScreenGui")
+    screen.Name = name
+    screen.ResetOnSpawn = false
+    screen.IgnoreGuiInset = true
+    screen.DisplayOrder = 100
+    screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screen.Parent = PG
+
+    local dark = Color3.fromRGB(17, 23, 35)
+    local panelColor = Color3.fromRGB(26, 34, 48)
+    local accent = Color3.fromRGB(101, 231, 219)
+    local light = Color3.fromRGB(233, 240, 250)
+    local muted = Color3.fromRGB(153, 167, 187)
+    local danger = Color3.fromRGB(255, 153, 164)
+
+    local function new(class, parent, props)
+        local obj = Instance.new(class)
+        for k, v in pairs(props) do obj[k] = v end
+        obj.Parent = parent
+        return obj
+    end
+    local function round(obj, radius)
+        new("UICorner", obj, {CornerRadius = UDim.new(0, radius)})
+    end
+
+    local frame = new("Frame", screen, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(0.9, 0, 0, 248),
+        BackgroundColor3 = dark, BorderSizePixel = 0
+    })
+    new("UISizeConstraint", frame, {MaxSize = Vector2.new(430, 248)})
+    round(frame, 16)
+    local stroke = new("UIStroke", frame, {Thickness = 1.3, Color = accent})
+    new("UIGradient", stroke, {Color = ColorSequence.new(accent, Color3.fromRGB(174,145,249)), Rotation = 25})
+
+    local function label(s, y, h, size, color, bold)
+        return new("TextLabel", frame, {
+            Position = UDim2.new(0, 22, 0, y),
+            Size = UDim2.new(1, -44, 0, h),
+            BackgroundTransparency = 1,
+            Text = s, TextColor3 = color, TextSize = size,
+            Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextWrapped = true
+        })
+    end
+    label("CHILE PROJECT", 17, 25, 20, accent, true)
+    label("Активация доступа", 48, 24, 15, light, false)
+    local input = new("TextBox", frame, {
+        Position = UDim2.new(0, 22, 0, 82),
+        Size = UDim2.new(1, -44, 0, 42),
+        BackgroundColor3 = panelColor, BorderSizePixel = 0,
+        Text = "", PlaceholderText = "Введите ключ CHILE-...",
+        PlaceholderColor3 = muted, TextColor3 = light, TextSize = 14,
+        Font = Enum.Font.Gotham, ClearTextOnFocus = false
+    })
+    round(input, 9)
+    new("UIPadding", input, {PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)})
+    local status = label("Введите ключ, выданный администратором.", 133, 42, 13, muted, false)
+    local accept = new("TextButton", frame, {
+        Position = UDim2.new(0,22,0,185), Size = UDim2.new(0.66,-23,0,40),
+        BackgroundColor3 = accent, BorderSizePixel = 0,
+        TextColor3 = dark, Font = Enum.Font.GothamBold, TextSize = 14,
+        Text = "Активировать"
+    })
+    round(accept, 9)
+    local cancel = new("TextButton", frame, {
+        Position = UDim2.new(0.66,9,0,185), Size = UDim2.new(0.34,-31,0,40),
+        BackgroundColor3 = panelColor, BorderSizePixel = 0,
+        TextColor3 = light, Font = Enum.Font.Gotham, TextSize = 14,
+        Text = "Отмена"
+    })
+    round(cancel, 9)
+
+    local result = Instance.new("BindableEvent")
+    local finished, allowed, checking = false, false, false
+    local function finish(ok)
+        if finished then return end
+        finished, allowed = true, ok
+        result:Fire()
+    end
+    local function show(message, color)
+        if finished then return end
+        status.Text = message
+        status.TextColor3 = color
+    end
+
+    local reasons = {
+        invalid_key = "Ключ недействителен или отозван.",
+        expired = "Срок действия ключа истёк.",
+        wrong_user = "Ключ привязан к другому ID.",
+        blocked = "Доступ заблокирован."
+    }
+    local function submit()
+        if checking or finished then return end
+        local key = input.Text:match("^%s*(.-)%s*$") or ""
+        if #key ~= 38 or not key:match("^CHILE%-[%w_%-]+$") then
+            show("Проверьте формат ключа.", danger)
+            return
+        end
+        if not transport then
+            show("HTTP POST в текущей среде недоступен.", danger)
+            return
+        end
+        checking = true
+        accept.Text = "Проверка..."
+        show("Проверяем доступ на локальном сервере...", muted)
+        task.spawn(function()
+            local ok, response = pcall(transport, {
+                Url = endpoint,
+                Method = "POST",
+                Headers = {["Content-Type"] = "application/json"},
+                Body = HTTP:JSONEncode({key = key, user_id = tostring(LP.UserId)})
+            })
+            if finished then return end
+            checking = false
+            accept.Text = "Активировать"
+            if not ok or type(response) ~= "table" then
+                show("Нет связи с сервером. Проверьте CHILE Admin.", danger)
+                return
+            end
+            local code = tonumber(response.StatusCode or response.Status)
+            if code ~= 200 or type(response.Body) ~= "string" then
+                show("Сервер не подтвердил доступ. Повторите позже.", danger)
+                return
+            end
+            local decoded, data = pcall(function() return HTTP:JSONDecode(response.Body) end)
+            if not decoded or type(data) ~= "table" then
+                show("Некорректный ответ сервера.", danger)
+                return
+            end
+            if data.valid == true and tostring(data.user_id) == tostring(LP.UserId) then
+                input.Text = ""
+                finish(true)
+            else
+                show(reasons[data.reason] or "Доступ не подтверждён.", danger)
+            end
+        end)
+    end
+
+    accept.Activated:Connect(submit)
+    cancel.Activated:Connect(function() finish(false) end)
+    input.FocusLost:Connect(function(enterPressed)
+        if enterPressed then submit() end
+    end)
+    screen.Destroying:Connect(function() finish(false) end)
+    if not transport then
+        show("HTTP POST в текущей среде недоступен.", danger)
+    end
+    if not finished then result.Event:Wait() end
+    if screen.Parent then
+        input.Text = ""
+        screen:Destroy()
+    end
+    result:Destroy()
+    if not allowed then return end
+end
+
 local old = PG:FindFirstChild("CHILE PROJECT") or PG:FindFirstChild("SkeletonESP")
 if old then
     local unload = old:FindFirstChild("Unload")
