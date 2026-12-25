@@ -21,6 +21,9 @@ end
 local S = {
     enabled = false,
     noclip = false,
+    fly = false,
+    flyKey = Enum.KeyCode.F,
+    flySpeed = 60,
     noclipKey = Enum.KeyCode.F3,
     menuKey = Enum.KeyCode.RightShift,
     espKey  = Enum.KeyCode.F1,
@@ -47,7 +50,7 @@ do
     local json = game:GetService("HttpService")
     local path = "CHILE_Aurora_Duo_" .. tostring(LP.UserId) .. ".json"
     local available = type(readfile) == "function" and type(writefile) == "function"
-    local limits = {fov={20,600},holdOnReleaseMs={0,200}}
+    local limits = {flySpeed={10,150},fov={20,600},holdOnReleaseMs={0,200}}
     local function copy(src, dst)
         for k, default in pairs(dst) do
             local v = src[k]
@@ -946,6 +949,7 @@ local function rebuildActiveHUD()
         table.insert(entries, {"NoClip", Color3.fromRGB(248, 162, 218)})
     end
 
+    if S.fly then table.insert(entries, {"Полёт", Color3.fromRGB(100, 245, 191)}) end
     local rowH = 26
     local gap = 4
     local total = #entries
@@ -968,7 +972,7 @@ local function rebuildActiveHUD()
             make("Frame",row,{Position=UDim2.fromOffset(12,-2),Size=UDim2.fromOffset(126,1),
                 BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(55,66,88),BackgroundTransparency=0.46,ZIndex=42})
         end
-        local nested=i>1 and text~="SilentAIM" and text~="NoClip"
+        local nested=i>1 and text~="SilentAIM" and text~="NoClip" and text~="Полёт"
         local x=nested and 26 or 12
         make("TextLabel",row,{BackgroundTransparency=1,Text=text,
             Position=UDim2.fromOffset(x,0),Size=UDim2.fromOffset(120-x,rowH),
@@ -1001,6 +1005,7 @@ local function updateActiveHUD()
     end
     if S.silentaim.enabled then table.insert(entries, "SilentAIM") end
     if S.noclip then table.insert(entries, "NoClip") end
+    if S.fly then table.insert(entries, "Полёт") end
     local sig = table.concat(entries, ",")
     if sig ~= state.lastActiveSig then
         state.lastActiveSig = sig
@@ -1034,6 +1039,79 @@ local C = {
     creator   = Color3.fromRGB(141, 160, 186),
 }
 local WIDTH, HEIGHT = 680, 646
+local function keyTaken(field,key)
+    for _,other in ipairs({"menuKey","espKey","aimKey","noclipKey","flyKey"}) do
+        if other~=field and S[other]==key then return true end
+    end
+    if field=="flyKey" then
+        local k=Enum.KeyCode
+        return key==k.W or key==k.A or key==k.S or key==k.D or key==k.Space or key==k.LeftControl
+    end
+    return false
+end
+if keyTaken("flyKey",S.flyKey) then
+    for _,k in ipairs({Enum.KeyCode.F,Enum.KeyCode.G,Enum.KeyCode.H,Enum.KeyCode.J,Enum.KeyCode.K}) do
+        if not keyTaken("flyKey",k) then S.flyKey=k break end
+    end
+end
+
+local function setFlight(value)
+    S.fly=value
+    if state.flySwitch then state.flySwitch(value) end
+    updateActiveHUD()
+end
+
+local function attachFlight(gui)
+    local root,attachment,motor
+    local function release()
+        if motor then motor:Destroy() end
+        if attachment then attachment:Destroy() end
+        root,attachment,motor=nil,nil,nil
+    end
+    local function step()
+        if not S.fly or not gui.Parent then
+            if root then release() end
+            return
+        end
+        local char=LP.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local part=char and char:FindFirstChild("HumanoidRootPart")
+        local cam=workspace.CurrentCamera
+        if not part or not hum or hum.Health<=0 or hum.Sit or part.Anchored or not cam then
+            release()
+            return
+        end
+        if root~=part or not motor or motor.Parent~=part or attachment.Parent~=part then
+            release()
+            root=part
+            attachment=make("Attachment",root,{Name="AuroraFlightAnchor"})
+            motor=make("LinearVelocity",root,{
+                Name="AuroraFlight",Attachment0=attachment,RelativeTo=Enum.ActuatorRelativeTo.World,
+                VelocityConstraintMode=Enum.VelocityConstraintMode.Vector,
+                MaxForce=math.max(10000,root.AssemblyMass*(workspace.Gravity+500)),
+                VectorVelocity=Vector3.zero
+            })
+        end
+        if state.binding or U:GetFocusedTextBox() then motor.VectorVelocity=Vector3.zero return end
+        local k=Enum.KeyCode
+        local function axis(positive,negative)
+            return (U:IsKeyDown(positive) and 1 or 0)-(U:IsKeyDown(negative) and 1 or 0)
+        end
+        local right=cam.CFrame.RightVector
+        right=Vector3.new(right.X,0,right.Z)
+        if right.Magnitude<0.001 then right=Vector3.xAxis else right=right.Unit end
+        local forward=Vector3.new(right.Z,0,-right.X)
+        local move=forward*axis(k.W,k.S)+right*axis(k.D,k.A)
+        if move.Magnitude>1 then move=move.Unit end
+        motor.VectorVelocity=move*S.flySpeed+Vector3.new(0,axis(k.Space,k.LeftControl)*S.flySpeed*0.75,0)
+    end
+    local tickConnection=connect(R.PreSimulation,step)
+    gui.Destroying:Connect(function()
+        tickConnection:Disconnect()
+        release()
+    end)
+end
+
 local function buildGui()
     table.clear(state.bindButtons)
     state.activeSlider = nil
@@ -1045,6 +1123,7 @@ local function buildGui()
     })
     pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
     state.gui = gui
+    attachFlight(gui)
 
     local overlay = make("Frame", gui, {
         Name = "Overlay", BackgroundTransparency = 1,
@@ -1143,8 +1222,8 @@ local function buildGui()
             BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.muted,
             ScrollingDirection=Enum.ScrollingDirection.Y,ClipsDescendants=true,ZIndex=21,Visible=false})
     end
-    local scrollESP=makeScroll(492,140)
-    local scrollCombo=makeScroll(330,140)
+    local scrollESP=makeScroll(392,140)
+    local scrollCombo=makeScroll(392,140)
     state.scrollESP,state.scrollCombo=scrollESP,scrollCombo
     local function card(parent,y,height,accent)
         local row=box(parent,0,y,620,height,C.card,21,14)
@@ -1284,16 +1363,18 @@ local function buildGui()
         updateActiveHUD()
     end)
 
-    local function makeBind(parent, title, y, field)
-        local row = card(parent, y, 44, C.bind_acc)
-        label(row, title, 18, 0, 200, 44, 13, C.text, true)
+    local function makeBind(row, y, field)
         local button = make("TextButton", row, {
-            Position = UDim2.fromOffset(448, 8), Size = UDim2.fromOffset(150, 28),
+            AnchorPoint = Vector2.new(1,0),
+            Position = UDim2.fromOffset(532, y), Size = UDim2.fromOffset(74, 26),
+            AutomaticSize = Enum.AutomaticSize.X,
             Text = keyName(S[field]), TextSize = 12, TextColor3 = C.text,
             Font = Enum.Font.GothamBold, BackgroundColor3 = C.bind_bg,
             AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 23
         })
-        round(button, 8); border(button, C.bind_bd, 0.3)
+        make("UIPadding",button,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
+        round(button, 8)
+        make("UIStroke",button,{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=C.bind_bd,Thickness=1,Transparency=0.3})
         state.bindButtons[field] = button
         connect(button.Activated, function()
             state.binding = (state.binding == field) and nil or field
@@ -1301,9 +1382,11 @@ local function buildGui()
         end)
     end
 
-    makeBind(scrollESP, "Клавиша Noclip", 344, "noclipKey")
-    makeBind(scrollESP, "Клавиша меню", 394, "menuKey")
-    makeBind(scrollESP, "Клавиша ESP", 444, "espKey")
+    makeBind(master,10,"espKey")
+    makeBind(noclipRow,11,"noclipKey")
+    local menuRow=card(scrollESP,344,44,C.bind_acc)
+    label(menuRow,"Клавиша меню",18,0,200,44,13,C.text,true)
+    makeBind(menuRow,9,"menuKey")
 
     local aimCard = card(scrollCombo, 0, 274, C.aim_acc)
     label(aimCard, "SilentAIM (Camera)", 18, 2, 240, 30, 14, C.text, true)
@@ -1355,7 +1438,15 @@ local function buildGui()
         updateFovVisual()
     end)
 
-    makeBind(scrollCombo, "Клавиша SilentAIM", 282, "aimKey")
+    makeBind(aimCard,4,"aimKey")
+    local flightRow=card(scrollCombo,282,106,C.accent)
+    label(flightRow,"Полёт",18,5,240,30,14,C.text,true)
+    label(flightRow,"WASD — движение   ·   Space — вверх   ·   Левый Ctrl — вниз",18,35,510,25,12,C.muted)
+    state.flySwitch=makeSwitch(flightRow,12,S.fly,setFlight)
+    makeBind(flightRow,12,"flyKey")
+    label(flightRow,"Скорость полёта",18,69,220,25,13,C.muted)
+    makeSlider(flightRow,69,S.flySpeed,10,150,true,tostring,
+        function(value) S.flySpeed=value end)
 
     local banner=box(header,294,2,322,62,C.panel,20)
     banner.ClipsDescendants=true
@@ -1506,8 +1597,7 @@ connect(U.InputBegan, function(input)
     if key == Enum.KeyCode.Unknown then return end
     if state.binding then
         if key == Enum.KeyCode.Escape then state.binding = nil; refreshBinds(); return end
-        local other = state.binding == "menuKey" and "espKey" or state.binding == "espKey" and "aimKey" or "menuKey"
-        if key == S[other] then
+        if keyTaken(state.binding,key) then
             local btn = state.bindButtons[state.binding]
             if btn and btn.Parent then
                 btn.Text = "Клавиша занята"
@@ -1540,6 +1630,9 @@ connect(U.InputBegan, function(input)
         if not S.silentaim.enabled then clearAimHold() end
         updateFovVisual()
         updateActiveHUD()
+    elseif key == S.flyKey then
+        setFlight(not S.fly)
+        saveSettings()
     elseif key == S.noclipKey then
         toggleNoclip()
         saveSettings()
