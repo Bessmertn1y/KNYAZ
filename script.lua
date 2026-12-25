@@ -1146,21 +1146,47 @@ local function buildWatermark(gui)
         make("Frame",bar,{Position=UDim2.fromOffset(x,10),Size=UDim2.fromOffset(1,14),
             BackgroundColor3=C.border,BorderSizePixel=0,ZIndex=11})
     end
+    local stats=game:GetService("Stats")
+    local function validNumber(value)
+        return type(value)=="number" and value==value and value>=0 and value<math.huge
+    end
+    local function readPing()
+        local ok,value=pcall(function()
+            local network=stats:FindFirstChild("Network")
+            local items=network and network:FindFirstChild("ServerStatsItem")
+            local item=items and items:FindFirstChild("Data Ping")
+            return item and item:GetValue()
+        end)
+        if ok and validNumber(value) then return value,"data" end
+        ok,value=pcall(function() return LP:GetNetworkPing() end)
+        if ok and validNumber(value) then return value*1000,"network" end
+        return nil
+    end
     local function refreshMark()
         clock.Text=kyivClock(os.time())
-        local ok,value=pcall(function() return LP:GetNetworkPing() end)
-        ping.Text=ok and type(value)=="number" and string.format("%d мс",math.floor(value*1000+0.5)) or "— мс"
+        local value,source=readPing()
+        ping.Text=value and string.format("%d мс",math.floor(value+0.5)) or "— мс"
+        ping:SetAttribute("PingSource",source)
         local cam=workspace.CurrentCamera
         if cam then scale.Scale=math.clamp((cam.ViewportSize.X-32)/395,0.4,1) end
     end
     refreshMark()
-    local frames,elapsed=0,0
-    local link=connect(R.RenderStepped,function(dt)
+    local frames,frameTimeSum,frameSamples=0,0,0
+    local sampleStart=workspace:GetServerTimeNow()
+    local link=connect(R.RenderStepped,function()
         frames=frames+1
-        elapsed=elapsed+dt
-        if elapsed>=1 then
-            fps.Text=string.format("%d FPS",math.floor(frames/elapsed+0.5))
-            frames,elapsed=0,0
+        local ok,value=pcall(function() return stats.FrameTime end)
+        if ok and validNumber(value) and value>0 then
+            frameTimeSum=frameTimeSum+value
+            frameSamples=frameSamples+1
+        end
+        local now=workspace:GetServerTimeNow()
+        local elapsed=now-sampleStart
+        if elapsed>=0.5 then
+            local rate=frameSamples>0 and frameSamples/frameTimeSum or frames/elapsed
+            fps.Text=string.format("%d FPS",math.floor(rate+0.5))
+            frames,frameTimeSum,frameSamples=0,0,0
+            sampleStart=now
             refreshMark()
         end
     end)
