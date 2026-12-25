@@ -978,6 +978,7 @@ local L={
         ["Клавиша занята"]={"Клавіша зайнята","Key in use"},
         ["❄  Зимняя"]={"❄  Зимова","❄  Winter"},
         ["Язык"]={"Мова","Language"},
+        ["Создатель"]={"Автор","Creator"},
         ["АКТИВАЦИЯ"]={"АКТИВАЦІЯ","ACTIVATION"},
         ["Введите ключ доступа, чтобы открыть меню"]={
             "Введіть ключ доступу, щоб відкрити меню","Enter your access key to open the menu"},
@@ -1164,7 +1165,7 @@ local C = {
     bind_acc  = Color3.fromRGB(107, 134, 168),
     creator   = Color3.fromRGB(141, 160, 186),
 }
-local WIDTH, HEIGHT = 680, 646
+local WIDTH, HEIGHT = 680, 686
 local function keyTaken(field,key)
     for _,other in ipairs({"menuKey","espKey","aimKey","noclipKey","flyKey"}) do
         if other~=field and S[other]==key then return true end
@@ -1758,7 +1759,7 @@ local function buildGui()
     state.tabESP,state.tabCombo=tabESP,tabCombo
     local function makeScroll(height,top)
         return make("ScrollingFrame",panel,{Position=UDim2.fromOffset(28,top),
-            Size=UDim2.fromOffset(624,HEIGHT-78-top),CanvasSize=UDim2.fromOffset(0,height),
+            Size=UDim2.fromOffset(624,HEIGHT-118-top),CanvasSize=UDim2.fromOffset(0,height),
             BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.muted,
             ScrollingDirection=Enum.ScrollingDirection.Y,ClipsDescendants=true,ZIndex=21,Visible=false})
     end
@@ -2004,7 +2005,7 @@ local function buildGui()
         function(v) return tostring(math.floor(v + 0.5)) end,
         function(v) S.flySpeed = v end)
     -- Profile / language footer. Only the current player's public avatar and names are displayed.
-    local profile=box(panel,28,HEIGHT-66,624,48,C.card,21,12)
+    local profile=box(panel,28,HEIGHT-106,624,48,C.card,21,12)
     profile.Name="ProfileFooter"
     border(profile,C.border,0.58)
     local portrait=make("ImageLabel",profile,{
@@ -2071,6 +2072,20 @@ local function buildGui()
         end)
     end
     paintLanguages()
+
+    do
+        local credit=box(panel,28,HEIGHT-50,624,32,C.card,21,10)
+        credit.Name="CreatorFooter"
+        border(credit,C.border,0.58)
+        box(credit,10,9,3,14,C.accent,22,2)
+        label(credit,"Создатель",22,0,132,32,12,C.muted,true)
+        local link=make("TextBox",credit,{
+            Name="CreatorLink",Position=UDim2.fromOffset(154,0),Size=UDim2.fromOffset(454,32),
+            BackgroundTransparency=1,Text="https://t.me/Gde_Chile",TextEditable=false,
+            ClearTextOnFocus=false,Font=Enum.Font.GothamMedium,TextSize=13,
+            TextColor3=rgb(146,224,240),TextXAlignment=Enum.TextXAlignment.Right,ZIndex=22,
+        })
+    end
 
     local banner=box(header,294,2,322,62,C.panel,20)
     banner.ClipsDescendants=true
