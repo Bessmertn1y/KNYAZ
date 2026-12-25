@@ -1114,7 +1114,7 @@ end
 
 -- Startup artwork and countdown. This presentation is shown once per execution.
 local introShown=false
-local INTRO_DURATION=5
+local INTRO_DURATION=3
 local function startupAsset()
     local loader=type(getcustomasset)=="function" and getcustomasset or nil
     if not loader and type(getsynasset)=="function" then loader=getsynasset end
@@ -1193,7 +1193,7 @@ local function playStartupIntro(gui,finished)
         round(flake,6)
         flakes[i]=flake
     end
-    local countdown=caption(card,"До открытия меню: 5 с",14,UDim2.fromOffset(16,429),
+    local countdown=caption(card,"До открытия меню: "..INTRO_DURATION.." с",14,UDim2.fromOffset(16,429),
         UDim2.fromOffset(394,31),ice,93)
     local track=make("Frame",card,{Position=UDim2.fromOffset(26,471),Size=UDim2.fromOffset(374,5),
         BackgroundColor3=rgb(39,54,75),BorderSizePixel=0,ZIndex=92,ClipsDescendants=true})
@@ -1207,7 +1207,7 @@ local function playStartupIntro(gui,finished)
         return x*x*(3-2*x)
     end
     local age=0
-    local lastSeconds=5
+    local lastSeconds=INTRO_DURATION
     local link
     local function update(dt)
         if not overlay.Parent or not gui.Parent then return end
@@ -1223,7 +1223,7 @@ local function playStartupIntro(gui,finished)
         local opacity=fadeIn*fadeOut
         local cam=workspace.CurrentCamera
         local fit=cam and math.min((cam.ViewportSize.X-28)/426,(cam.ViewportSize.Y-28)/500,1) or 1
-        scale.Scale=math.max(0.25,fit)*(0.96+0.04*fadeIn)
+        scale.Scale=0.5*math.max(0.25,fit)*(0.96+0.04*fadeIn)
         overlay.BackgroundTransparency=1-opacity*0.76
         card.GroupTransparency=1-opacity
         card.Position=UDim2.new(0.5,0,0.5,math.floor((1-fadeIn)*16))
