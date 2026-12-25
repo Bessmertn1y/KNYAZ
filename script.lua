@@ -1112,6 +1112,61 @@ local function attachFlight(gui)
     end)
 end
 
+local function kyivClock(epoch)
+    local d=os.date("!*t",epoch)
+    local summer=d.month>3 and d.month<10
+    if d.month==3 or d.month==10 then
+        local sunday=d.day-(d.wday-1)
+        local passed=sunday>=25 and (d.wday~=1 or d.hour>=1)
+        summer=(d.month==3 and passed) or (d.month==10 and not passed)
+    end
+    return os.date("!%H:%M:%S",epoch+(summer and 10800 or 7200))
+end
+
+local function buildWatermark(gui)
+    local bar=make("Frame",gui,{Name="Watermark",AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,0,62),
+        Size=UDim2.fromOffset(395,34),BackgroundColor3=Color3.fromRGB(16,20,33),
+        BackgroundTransparency=0.09,BorderSizePixel=0,ZIndex=10})
+    local scale=make("UIScale",bar,{Scale=1})
+    make("UICorner",bar,{CornerRadius=UDim.new(0,11)})
+    local rim=make("UIStroke",bar,{Color=Color3.new(1,1,1),Thickness=1,Transparency=0.32})
+    local mint=Color3.fromRGB(104,242,222)
+    local violet=Color3.fromRGB(185,153,255)
+    make("UIGradient",rim,{Color=ColorSequence.new(mint,violet),Rotation=16})
+    local function cell(x,w,str,color)
+        return make("TextLabel",bar,{Position=UDim2.fromOffset(x,0),Size=UDim2.fromOffset(w,34),
+            BackgroundTransparency=1,Text=str,TextSize=12,TextColor3=color,
+            Font=Enum.Font.GothamBold,ZIndex=11})
+    end
+    cell(5,118,"CHILE PROJECT",mint)
+    local fps=cell(124,76,"— FPS",C.text)
+    local ping=cell(201,80,"— мс",C.text)
+    local clock=cell(282,108,"",violet)
+    for _,x in ipairs({123,200,281}) do
+        make("Frame",bar,{Position=UDim2.fromOffset(x,10),Size=UDim2.fromOffset(1,14),
+            BackgroundColor3=C.border,BorderSizePixel=0,ZIndex=11})
+    end
+    local function refreshMark()
+        clock.Text=kyivClock(os.time())
+        local ok,value=pcall(function() return LP:GetNetworkPing() end)
+        ping.Text=ok and type(value)=="number" and string.format("%d мс",math.floor(value*1000+0.5)) or "— мс"
+        local cam=workspace.CurrentCamera
+        if cam then scale.Scale=math.clamp((cam.ViewportSize.X-32)/395,0.4,1) end
+    end
+    refreshMark()
+    local frames,elapsed=0,0
+    local link=connect(R.RenderStepped,function(dt)
+        frames=frames+1
+        elapsed=elapsed+dt
+        if elapsed>=1 then
+            fps.Text=string.format("%d FPS",math.floor(frames/elapsed+0.5))
+            frames,elapsed=0,0
+            refreshMark()
+        end
+    end)
+    bar.Destroying:Connect(function() link:Disconnect() end)
+end
+
 local function buildGui()
     table.clear(state.bindButtons)
     state.activeSlider = nil
@@ -1123,6 +1178,7 @@ local function buildGui()
     })
     pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
     state.gui = gui
+    buildWatermark(gui)
     attachFlight(gui)
 
     local overlay = make("Frame", gui, {
@@ -1145,7 +1201,8 @@ local function buildGui()
     -- ВИДЖЕТ АКТИВНЫХ ФУНКЦИЙ (правый верхний угол)
     buildActiveHUD()
 
-    local panel = make("Frame", gui, {
+    local panel = make("CanvasGroup", gui, {
+        GroupTransparency = 1,
         Name = "Menu", Size = UDim2.fromOffset(WIDTH, HEIGHT),
         Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
         BackgroundColor3 = C.panel, BorderSizePixel = 0, ZIndex = 20, Active = true
@@ -1163,7 +1220,11 @@ local function buildGui()
     local white = rgb(255,255,255)
     C.accent,C.accent2=rgb(91,248,227),rgb(183,139,255)
     local moving={}
-    local function tint(fn) fn(C.accent,C.accent2) end
+    local painters={}
+    local function tint(fn)
+        table.insert(painters,fn)
+        fn(C.accent,C.accent2)
+    end
     local function box(parent,x,y,w,h,color,z,r)
         local o=make("Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
             BackgroundColor3=color,BorderSizePixel=0,ZIndex=z})
@@ -1251,7 +1312,10 @@ local function buildGui()
             knob.Position = UDim2.fromOffset(value and 25 or 3, 3)
             knob.BackgroundColor3 = value and C.panel or C.text
         end
-        tint(function() set(current) end)
+        set(current)
+        tint(function(color)
+            if current then switch.BackgroundColor3=color end
+        end)
         connect(switch.Activated, function()
             local nextValue = not current
             changed(nextValue)
@@ -1524,13 +1588,33 @@ local function buildGui()
     connect(tabCombo.Activated,function() page("Combo") end)
     page(state.activeTab)
 
+    local showing,progress=true,0
+    local hue,elapsed=0.47,0
     local function setMenuVisible(value)
         if not value and state.activeSlider then saveSettings() end
-        panel.Visible = value
+        showing=value
+        if showing then panel.Visible=true end
         state.binding, state.activeSlider, state.drag = nil, nil, nil
         refreshBinds()
     end
+    state.toggleMenu=function() setMenuVisible(not showing) end
     connect(close.Activated, function() setMenuVisible(false) end)
+    connect(R.RenderStepped,function(dt)
+        if not panel.Parent or not panel.Visible or not gui.Enabled then return end
+        local nextProgress=math.clamp(progress+dt*(showing and 5 or -6.25),0,1)
+        if nextProgress~=progress then
+            progress=nextProgress
+            panel.GroupTransparency=1-progress*progress*(3-2*progress)
+        end
+        if not showing and progress==0 then panel.Visible=false return end
+        elapsed=elapsed+dt
+        if elapsed<1/30 then return end
+        hue=(hue+elapsed/12)%1
+        elapsed=0
+        C.accent=Color3.fromHSV(hue,0.55,1)
+        C.accent2=Color3.fromHSV((hue+0.23)%1,0.48,1)
+        for _,paint in ipairs(painters) do paint(C.accent,C.accent2) end
+    end)
 
     local function fitPanel()
         local cam = workspace.CurrentCamera
@@ -1613,10 +1697,7 @@ connect(U.InputBegan, function(input)
     end
     if U:GetFocusedTextBox() then return end
     if key == S.menuKey then
-        if state.activeSlider then saveSettings() end
-        if state.panel then state.panel.Visible = not state.panel.Visible end
-        state.binding, state.activeSlider, state.drag = nil, nil, nil
-        refreshBinds()
+        if state.toggleMenu then state.toggleMenu() end
     elseif key == S.espKey then
         S.enabled = not S.enabled
         saveSettings()
