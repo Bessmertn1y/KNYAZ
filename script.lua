@@ -39,6 +39,7 @@ local S = {
         transparency = 0.35,
         showFov = true,
         ignoreTeam = true,
+        ignoreFriends = true,
         spreadCompensation = 1.0,
         holdOnReleaseMs = 80,
         noRecoil = true,
@@ -118,6 +119,7 @@ local running = true
 local aiming = false
 local aimHold = false
 local aimPart = nil
+local aimOwner = nil
 local releaseDeadline = 0
 local silentBlocked = false
 local preSnapCF = nil
@@ -351,6 +353,40 @@ local function isAlly(owner)
     return owner.Team == cachedPlayerTeam
 end
 
+-- Friend list cache: all Roblox API calls run outside rendering callbacks.
+local FRIEND_YELLOW = Color3.fromRGB(255, 230, 0)
+local friendIds, friendsReady, friendsLoading = {}, false, false
+local function refreshFriends()
+    if friendsLoading then return end
+    friendsLoading = true
+    local fresh = {}
+    local ok = pcall(function()
+        local pages = P:GetFriendsAsync(LP.UserId)
+        while true do
+            for _,entry in ipairs(pages:GetCurrentPage()) do
+                if type(entry.Id) == "number" then fresh[entry.Id] = true end
+            end
+            if pages.IsFinished then break end
+            pages:AdvanceToNextPageAsync()
+        end
+    end)
+    if ok then friendIds = fresh end
+    friendsReady = ok
+    friendsLoading = false
+end
+local function protectedFriend(owner)
+    if not S.silentaim.ignoreFriends then return false end
+    -- Fail closed until friendship and player ownership can be resolved.
+    if not friendsReady or not owner then return true end
+    return friendIds[owner.UserId] == true
+end
+task.spawn(function()
+    while running do
+        refreshFriends()
+        task.wait(30)
+    end
+end)
+
 local function newLine(color, z)
     local ov = state.overlay
     if not ov or not ov.Parent then return nil end
@@ -467,7 +503,7 @@ local function refresh()
                 local owner = findOwner(m, h, index)
                 if owner ~= LP then
                     wanted[m] = true
-                    local color = getColor(owner, mode)
+                    local color = (owner and friendIds[owner.UserId]) and FRIEND_YELLOW or getColor(owner, mode)
                     local data = marks[m]
                     if not data then
                         data = {links = {}, lines = {}, circle = {}, direction = newLine(GREEN, 4)}
@@ -799,27 +835,27 @@ local function findBestTarget()
     local fov = cachedFovPx
     local index = buildIndex(false)
     local ref = preSnapCF or cam.CFrame
-    local best, bestDist = nil, math.huge
+    local best, bestDist, bestOwner = nil, math.huge, nil
     for h in pairs(tracked) do
         if h and h.Parent then
             local m = h.Parent
             if m and m:IsA("Model") and h.Health > 0 and m ~= LP.Character and m:IsDescendantOf(workspace) then
                 local owner = findOwner(m, h, index)
-                if owner ~= LP and not isAlly(owner) then
+                if owner ~= LP and not isAlly(owner) and not protectedFriend(owner) then
                     local part = getAimPart(m)
                     if part and inFov(part, ref) then
                         local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                         if onScreen and sp.Z > 0 then
                             local dx, dy = sp.X - cx, sp.Y - cy
                             local dist = math.sqrt(dx * dx + dy * dy)
-                            if dist <= fov and dist < bestDist then bestDist = dist; best = part end
+                            if dist <= fov and dist < bestDist then bestDist = dist; best = part; bestOwner = owner end
                         end
                     end
                 end
             end
         end
     end
-    return best, bestDist
+    return best, bestDist, bestOwner
 end
 
 local function aimPoint(target)
@@ -860,6 +896,7 @@ end
 
 local function clearAimHold()
     aiming, aimHold, aimPart, releaseDeadline = false, false, nil, 0
+    aimOwner = nil
     frameOrigin, preSnapCF, lastAimPoint, lastAimGoal = nil, nil, nil, nil
 end
 
@@ -869,9 +906,9 @@ local function startAim()
     local cam = workspace.CurrentCamera
     if not cam then return end
     preSnapCF = cam.CFrame
-    local target = findBestTarget()
+    local target, _, owner = findBestTarget()
     if not target then return end
-    aimPart = target
+    aimPart, aimOwner = target, owner
     aiming = true
     frameOrigin = nil
     applyCamera(target)
@@ -1500,7 +1537,7 @@ local function buildGui()
             ScrollingDirection=Enum.ScrollingDirection.Y,ClipsDescendants=true,ZIndex=21,Visible=false})
     end
     local scrollESP=makeScroll(392,140)
-    local scrollCombo=makeScroll(392,140)
+    local scrollCombo=makeScroll(424,140)
     state.scrollESP,state.scrollCombo=scrollESP,scrollCombo
     local function card(parent,y,height,accent)
         local row=box(parent,0,y,620,height,C.card,21,14)
@@ -1666,7 +1703,7 @@ local function buildGui()
     label(menuRow,"Клавиша меню",18,0,200,44,13,C.text,true)
     makeBind(menuRow,9,"menuKey")
 
-    local aimCard = card(scrollCombo, 0, 274, C.aim_acc)
+    local aimCard = card(scrollCombo, 0, 306, C.aim_acc)
     label(aimCard, "SilentAIM (Camera)", 18, 2, 240, 30, 14, C.text, true)
     makeSwitch(aimCard, 4, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
@@ -1674,8 +1711,19 @@ local function buildGui()
         updateActiveHUD()
         if not value then aiming = false; releaseDeadline = 0; preSnapCF = nil end
     end)
-    label(aimCard, "FOV (px)", 18, 40, 100, 25, 12, C.muted)
-    makeSlider(aimCard, 40, S.silentaim.fov, 20, 600, true,
+    label(aimCard, "Не атаковать друзей", 18, 40, 240, 25, 12, C.muted)
+    makeSwitch(aimCard, 41, S.silentaim.ignoreFriends, function(value)
+        S.silentaim.ignoreFriends = value
+        if value then
+            friendsReady = false
+            if aimPart and protectedFriend(aimOwner) then clearAimHold() end
+            task.spawn(refreshFriends)
+        end
+        saveSettings()
+    end)
+
+    label(aimCard, "FOV (px)", 18, 72, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 72, S.silentaim.fov, 20, 600, true,
         function(v) return tostring(math.floor(v + 0.5)) end,
         function(v)
             S.silentaim.fov = v
@@ -1683,41 +1731,41 @@ local function buildGui()
             if S.silentaim.enabled then updateFovVisual() end
         end)
 
-    label(aimCard, "Жёсткость", 18, 72, 100, 25, 12, C.muted)
-    makeSlider(aimCard, 72, S.silentaim.spreadCompensation, 0, 1, false,
+    label(aimCard, "Жёсткость", 18, 104, 100, 25, 12, C.muted)
+    makeSlider(aimCard, 104, S.silentaim.spreadCompensation, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v) S.silentaim.spreadCompensation = v end)
 
-    label(aimCard, "Держать после клика", 18, 104, 180, 25, 12, C.muted)
-    makeSlider(aimCard, 104, S.silentaim.holdOnReleaseMs, 0, 200, true,
+    label(aimCard, "Держать после клика", 18, 136, 180, 25, 12, C.muted)
+    makeSlider(aimCard, 136, S.silentaim.holdOnReleaseMs, 0, 200, true,
         function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
         function(v) S.silentaim.holdOnReleaseMs = v end)
 
-    label(aimCard, "Убрать отдачу", 18, 136, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 137, S.silentaim.noRecoil, function(value)
+    label(aimCard, "Убрать отдачу", 18, 168, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 169, S.silentaim.noRecoil, function(value)
         S.silentaim.noRecoil = value
     end)
 
-    label(aimCard, "Авто-упреждение", 18, 168, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 169, S.silentaim.autoLead, function(value)
+    label(aimCard, "Авто-упреждение", 18, 200, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 201, S.silentaim.autoLead, function(value)
         S.silentaim.autoLead = value
     end)
 
-    label(aimCard, "Прозрачность FOV", 18, 200, 130, 25, 12, C.muted)
-    makeSlider(aimCard, 200, S.silentaim.transparency, 0, 1, false,
+    label(aimCard, "Прозрачность FOV", 18, 232, 130, 25, 12, C.muted)
+    makeSlider(aimCard, 232, S.silentaim.transparency, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v)
             S.silentaim.transparency = v
             if state.fovStroke then state.fovStroke.Transparency = v end
         end)
-    label(aimCard, "Показывать круг FOV", 18, 232, 180, 25, 12, C.muted)
-    makeSwitch(aimCard, 233, S.silentaim.showFov, function(value)
+    label(aimCard, "Показывать круг FOV", 18, 264, 180, 25, 12, C.muted)
+    makeSwitch(aimCard, 265, S.silentaim.showFov, function(value)
         S.silentaim.showFov = value
         updateFovVisual()
     end)
 
     makeBind(aimCard,4,"aimKey")
-    local flightRow=card(scrollCombo,282,106,C.accent)
+    local flightRow=card(scrollCombo,314,106,C.accent)
     label(flightRow,"Полёт",18,5,240,30,14,C.text,true)
     label(flightRow,"WASD — движение   ·   Space — вверх   ·   Левый Ctrl — вниз",18,35,510,25,12,C.muted)
     makeSwitch(flightRow,12,S.fly,function(value) setFlight(value) end)
@@ -1973,6 +2021,10 @@ end)
 -- SilentAIM tick (не тронут)
 connect(R.RenderStepped, function()
     if not S.silentaim.enabled or silentBlocked then return end
+    if aimPart and protectedFriend(aimOwner) then
+        clearAimHold()
+        return
+    end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local now = tick()
@@ -1981,13 +2033,13 @@ connect(R.RenderStepped, function()
         if now - lastTargetSearch >= 0.033 then
             lastTargetSearch = now
             preSnapCF = cam.CFrame
-            local target = findBestTarget()
+            local target, _, owner = findBestTarget()
             if target then
-                aimPart = target
+                aimPart, aimOwner = target, owner
                 aiming = true
             else
                 aiming = false
-                aimPart = nil
+                aimPart, aimOwner = nil, nil
             end
         end
         if aimPart and aimPart.Parent then
@@ -2017,6 +2069,10 @@ connect(R.Heartbeat, function()
     if silentBlocked then return end
     if not S.silentaim.enabled or not aimHold then return end
     if not aimPart or not aimPart.Parent then return end
+    if protectedFriend(aimOwner) then
+        clearAimHold()
+        return
+    end
     if not lastAimPoint then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
