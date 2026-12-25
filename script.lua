@@ -34,7 +34,7 @@ local S = {
     direction = {enabled = true, transparency = 0.3},
     silentaim = {
         enabled = false,
-        fov = 33,
+        fov = 20,
         bone = "Head",
         transparency = 0.35,
         showFov = true,
@@ -56,6 +56,7 @@ do
     local function copy(src, dst)
         for k, default in pairs(dst) do
             local v = src[k]
+            if dst == S.silentaim and k == "fov" then v = nil end
             if typeof(default) == "table" then
                 if type(v) == "table" then copy(v,default) end
             elseif typeof(default) == "EnumItem" then
@@ -76,7 +77,7 @@ do
         for k,v in pairs(t) do
             if typeof(v)=="EnumItem" then result[k]=v.Name
             elseif type(v)=="table" then result[k]=pack(v)
-            else result[k]=v end
+            elseif not (t == S.silentaim and k == "fov") then result[k]=v end
         end
         return result
     end
