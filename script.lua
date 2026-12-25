@@ -944,10 +944,78 @@ local function keyName(key)
     return names[key.Name] or key.Name
 end
 
+-- Interface localization; separate from the original gameplay settings.
+local L={
+    code="ru",path="CHILE_Aurora_Language_"..tostring(LP.UserId)..".txt",
+    bound={},
+    dictionary={
+        ["Подсветка"]={"Підсвічування","ESP"},
+        ["Комбо"]={"Комбо","Combo"},
+        ["Включить подсветку"]={"Увімкнути підсвічування","Enable ESP"},
+        ["Автонаведение (камера)"]={"Автонаведення (камера)","SilentAIM (Camera)"},
+        ["Скелет"]={"Скелет","Skeleton"},
+        ["Обводка головы"]={"Контур голови","Head outline"},
+        ["Направление взгляда"]={"Напрямок погляду","Look direction"},
+        ["Прозрачность"]={"Прозорість","Transparency"},
+        ["Голова"]={"Голова","Head"},
+        ["Взгляд"]={"Погляд","Look direction"},
+        ["Проход сквозь стены"]={"Прохід крізь стіни","Walk through walls"},
+        ["Клавиша меню"]={"Клавіша меню","Menu key"},
+        ["Не атаковать друзей"]={"Не атакувати друзів","Ignore friends"},
+        ["Радиус (пкс)"]={"Радіус (пкс)","FOV (px)"},
+        ["Жёсткость"]={"Жорсткість","Strength"},
+        ["Держать после клика"]={"Утримувати після кліку","Hold after click"},
+        ["Убрать отдачу"]={"Прибрати віддачу","Remove recoil"},
+        ["Авто-упреждение"]={"Автовипередження","Auto lead"},
+        ["Прозрачность круга"]={"Прозорість кола","FOV transparency"},
+        ["Показывать круг"]={"Показувати коло","Show FOV circle"},
+        ["Полёт"]={"Політ","Flight"},
+        ["Скорость полёта"]={"Швидкість польоту","Flight speed"},
+        ["WASD — движение   ·   Space — вверх   ·   Левый Ctrl — вниз"]={
+            "WASD — рух   ·   Space — вгору   ·   Лівий Ctrl — вниз",
+            "WASD — move   ·   Space — up   ·   Left Ctrl — down"},
+        ["Нажми клавишу"]={"Натисни клавішу","Press a key"},
+        ["Клавиша занята"]={"Клавіша зайнята","Key in use"},
+        ["❄  Зимняя"]={"❄  Зимова","❄  Winter"},
+        ["Язык"]={"Мова","Language"},
+        ["АКТИВАЦИЯ"]={"АКТИВАЦІЯ","ACTIVATION"},
+        ["Введите ключ доступа, чтобы открыть меню"]={
+            "Введіть ключ доступу, щоб відкрити меню","Enter your access key to open the menu"},
+        ["Активировать"]={"Активувати","Activate"},
+        ["Неверный ключ"]={"Невірний ключ","Invalid key"},
+        ["До открытия меню: %d с"]={"До відкриття меню: %d с","Menu opens in: %d s"},
+        [" мс"]={" мс"," ms"},
+    },
+}
+if type(readfile)=="function" then
+    local ok,v=pcall(readfile,L.path)
+    if ok and (v=="ru" or v=="uk" or v=="en") then L.code=v end
+end
+local function tr(source)
+    local entry=L.dictionary[source]
+    if not entry or L.code=="ru" then return source end
+    return entry[L.code=="uk" and 1 or 2]
+end
+function L.bind(obj,source)
+    if L.dictionary[source] then
+        L.bound[obj]=source
+        obj.Text=tr(source)
+    end
+    return obj
+end
+function L.select(code)
+    if code~="ru" and code~="uk" and code~="en" then return end
+    L.code=code
+    for obj,source in pairs(L.bound) do
+        if obj.Parent then obj.Text=tr(source) else L.bound[obj]=nil end
+    end
+    if type(writefile)=="function" then pcall(writefile,L.path,code) end
+end
+
 local function refreshBinds()
     for field, button in pairs(state.bindButtons) do
         if button and button.Parent then
-            button.Text = state.binding == field and "Нажми клавишу" or keyName(S[field])
+            button.Text = state.binding == field and tr("Нажми клавишу") or keyName(S[field])
             button.TextColor3 = state.binding == field and Color3.fromRGB(70, 139, 255) or Color3.fromRGB(242, 246, 252)
         end
     end
@@ -1032,7 +1100,7 @@ local function rebuildActiveHUD()
         end
         local nested=i>1 and text~="SilentAIM" and text~="NoClip" and text~="Полёт"
         local x=nested and 26 or 12
-        make("TextLabel",row,{BackgroundTransparency=1,Text=text,
+        make("TextLabel",row,{BackgroundTransparency=1,Text=tr(text),
             Position=UDim2.fromOffset(x,0),Size=UDim2.fromOffset(120-x,rowH),
             Font=nested and Enum.Font.GothamMedium or Enum.Font.GothamBold,
             TextSize=12,TextColor3=nested and Color3.fromRGB(201,215,239) or Color3.fromRGB(245,249,255),
@@ -1171,7 +1239,7 @@ local function attachFlight(gui)
 end
 
 -- ══════════════════════════════════════════════════════════════════════════
---  КЛЮЧ-ГЕЙТ
+--  КЛЮЧ-ГЕЙТ (CHILE-SAN-DIEGO-2027)
 -- ══════════════════════════════════════════════════════════════════════════
 local function buildKeyGate(gui)
     local gate = make("Frame", gui, {
@@ -1200,13 +1268,13 @@ local function buildKeyGate(gui)
     })
 
     make("TextLabel", gate, {
-        BackgroundTransparency = 1, Text = "АКТИВАЦИЯ",
+        BackgroundTransparency = 1, Text = tr("АКТИВАЦИЯ"),
         Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 22),
         Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
     })
     make("TextLabel", gate, {
-        BackgroundTransparency = 1, Text = "Введите ключ доступа, чтобы открыть меню",
+        BackgroundTransparency = 1, Text = tr("Введите ключ доступа, чтобы открыть меню"),
         Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 0, 16),
         Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.muted,
         TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
@@ -1229,7 +1297,7 @@ local function buildKeyGate(gui)
         Name = "KeyActivate",
         Position = UDim2.fromOffset(30, 118), Size = UDim2.fromOffset(300, 34),
         BackgroundColor3 = C.accent, BorderSizePixel = 0, AutoButtonColor = false,
-        Text = "Активировать", Font = Enum.Font.GothamBold, TextSize = 13,
+        Text = tr("Активировать"), Font = Enum.Font.GothamBold, TextSize = 13,
         TextColor3 = Color3.fromRGB(12, 18, 28), ZIndex = 202,
     })
     make("UICorner", button, { CornerRadius = UDim.new(0, 8) })
@@ -1258,7 +1326,7 @@ local function tryUnlock()
         keyHint, keyInput, keyButton = nil, nil, nil
         updateActiveHUD()
     else
-        if keyHint then keyHint.Text = "Неверный ключ" end
+        if keyHint then keyHint.Text = tr("Неверный ключ") end
         if keyInput then
             keyInput.Text = ""
             keyInput:CaptureFocus()
@@ -1365,7 +1433,7 @@ local function playStartupIntro(gui,finished)
         round(flake,6)
         flakes[i]=flake
     end
-    local countdown=caption(card,"До открытия меню: "..INTRO_DURATION.." с",14,UDim2.fromOffset(16,429),
+    local countdown=caption(card,string.format(tr("До открытия меню: %d с"),INTRO_DURATION),14,UDim2.fromOffset(16,429),
         UDim2.fromOffset(394,31),ice,93)
     local track=make("Frame",card,{Position=UDim2.fromOffset(26,471),Size=UDim2.fromOffset(374,5),
         BackgroundColor3=rgb(39,54,75),BorderSizePixel=0,ZIndex=92,ClipsDescendants=true})
@@ -1387,7 +1455,7 @@ local function playStartupIntro(gui,finished)
         local fraction=age/INTRO_DURATION
         local remaining=math.ceil(math.max(0,INTRO_DURATION-age))
         if remaining~=lastSeconds then
-            countdown.Text="До открытия меню: "..remaining.." с"
+            countdown.Text=string.format(tr("До открытия меню: %d с"),remaining)
             lastSeconds=remaining
         end
         local fadeIn=smooth(age/0.32)
@@ -1532,15 +1600,16 @@ local function buildGui()
         table.insert(moving,g)
     end
     glow(make("UIStroke",panel,{Color=white,Thickness=1.5,Transparency=0.09}),26)
+    local languageRefresh={}
     local function label(parent, content, x, y, w, h, size, color, bold)
-        return make("TextLabel", parent, {
+        return L.bind(make("TextLabel", parent, {
             BackgroundTransparency = 1, Text = content,
             Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
             Font = bold and Enum.Font.GothamMedium or Enum.Font.Gotham,
             TextSize = size, TextColor3 = color or C.text,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 22
-        })
+        }),content)
     end
 
     local header=box(panel,0,0,WIDTH,66,white,21)
@@ -1563,7 +1632,7 @@ local function buildGui()
     -- Seasonal theme is enabled by default; switch back to original Aurora whenever desired.
     local winterEnabled=true
     local themeButton=make("TextButton",panel,{
-        Text="❄  Зимняя",TextSize=12,Font=Enum.Font.GothamMedium,
+        Text=tr("❄  Зимняя"),TextSize=12,Font=Enum.Font.GothamMedium,
         TextColor3=rgb(208,240,255),BackgroundColor3=rgb(23,37,55),
         BorderSizePixel=0,AutoButtonColor=false,Position=UDim2.fromOffset(WIDTH-174,83),
         Size=UDim2.fromOffset(146,30),ZIndex=23,
@@ -1580,14 +1649,14 @@ local function buildGui()
         line.Name="Indicator"
         glow(line,0)
         addRipple(t,8)
-        return t
+        return L.bind(t,text)
     end
-    local tabESP=tab("ESP",28,77,54)
-    local tabCombo=tab("Combo",104,77,75)
+    local tabESP=tab("Подсветка",28,77,144)
+    local tabCombo=tab("Комбо",184,77,90)
     state.tabESP,state.tabCombo=tabESP,tabCombo
     local function makeScroll(height,top)
         return make("ScrollingFrame",panel,{Position=UDim2.fromOffset(28,top),
-            Size=UDim2.fromOffset(624,HEIGHT-14-top),CanvasSize=UDim2.fromOffset(0,height),
+            Size=UDim2.fromOffset(624,HEIGHT-78-top),CanvasSize=UDim2.fromOffset(0,height),
             BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.muted,
             ScrollingDirection=Enum.ScrollingDirection.Y,ClipsDescendants=true,ZIndex=21,Visible=false})
     end
@@ -1682,6 +1751,7 @@ local function buildGui()
             changed(value)
         end
         visual(initial)
+        table.insert(languageRefresh,function() valueLabel.Text=fmt(current) end)
         local function updateFromX(x)
             if bar.AbsoluteSize.X <= 0 then return end
             local t = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
@@ -1706,7 +1776,7 @@ local function buildGui()
     end
 
     local master = card(scrollESP, 0, 46, C.esp_acc)
-    label(master, "Включить ESP", 18, 0, 240, 46, 14, C.text, true)
+    label(master, "Включить подсветку", 18, 0, 300, 46, 14, C.text, true)
     state.setMasterSwitch = makeSwitch(master, 10, S.enabled, setEnabled)
 
     local function makeComponent(parent, name, y, settings)
@@ -1717,7 +1787,7 @@ local function buildGui()
             refresh()
             updateActiveHUD()
         end)
-        label(row, "Прозрачность", 18, 38, 110, 25, 12, C.muted)
+        label(row, "Прозрачность", 18, 38, 220, 25, 12, C.muted)
         makeSlider(row, 38, settings.transparency, 0, 1, false,
             function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
             function(v) settings.transparency = v end)
@@ -1761,7 +1831,7 @@ local function buildGui()
     makeBind(menuRow,9,"menuKey")
 
     local aimCard = card(scrollCombo, 0, 306, C.aim_acc)
-    label(aimCard, "SilentAIM (Camera)", 18, 2, 240, 30, 14, C.text, true)
+    label(aimCard, "Автонаведение (камера)", 18, 2, 240, 30, 14, C.text, true)
     makeSwitch(aimCard, 4, S.silentaim.enabled, function(value)
         S.silentaim.enabled = value
         updateFovVisual()
@@ -1779,7 +1849,7 @@ local function buildGui()
         saveSettings()
     end)
 
-    label(aimCard, "FOV (px)", 18, 72, 100, 25, 12, C.muted)
+    label(aimCard, "Радиус (пкс)", 18, 72, 180, 25, 12, C.muted)
     makeSlider(aimCard, 72, S.silentaim.fov, 20, 600, true,
         function(v) return tostring(math.floor(v + 0.5)) end,
         function(v)
@@ -1793,9 +1863,9 @@ local function buildGui()
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v) S.silentaim.spreadCompensation = v end)
 
-    label(aimCard, "Держать после клика", 18, 136, 180, 25, 12, C.muted)
+    label(aimCard, "Держать после клика", 18, 136, 220, 25, 12, C.muted)
     makeSlider(aimCard, 136, S.silentaim.holdOnReleaseMs, 0, 200, true,
-        function(v) return tostring(math.floor(v + 0.5)) .. " мс" end,
+        function(v) return tostring(math.floor(v + 0.5)) .. tr(" мс") end,
         function(v) S.silentaim.holdOnReleaseMs = v end)
 
     label(aimCard, "Убрать отдачу", 18, 168, 180, 25, 12, C.muted)
@@ -1808,14 +1878,14 @@ local function buildGui()
         S.silentaim.autoLead = value
     end)
 
-    label(aimCard, "Прозрачность FOV", 18, 232, 130, 25, 12, C.muted)
+    label(aimCard, "Прозрачность круга", 18, 232, 220, 25, 12, C.muted)
     makeSlider(aimCard, 232, S.silentaim.transparency, 0, 1, false,
         function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end,
         function(v)
             S.silentaim.transparency = v
             if state.fovStroke then state.fovStroke.Transparency = v end
         end)
-    label(aimCard, "Показывать круг FOV", 18, 264, 180, 25, 12, C.muted)
+    label(aimCard, "Показывать круг", 18, 264, 250, 25, 12, C.muted)
     makeSwitch(aimCard, 265, S.silentaim.showFov, function(value)
         S.silentaim.showFov = value
         updateFovVisual()
@@ -1831,6 +1901,75 @@ local function buildGui()
     makeSlider(flightRow,69,S.flySpeed,10,150,true,
         function(v) return tostring(math.floor(v + 0.5)) end,
         function(v) S.flySpeed = v end)
+    -- Profile / language footer. Only the current player's public avatar and names are displayed.
+    local profile=box(panel,28,HEIGHT-66,624,48,C.card,21,12)
+    profile.Name="ProfileFooter"
+    border(profile,C.border,0.58)
+    local portrait=make("ImageLabel",profile,{
+        Name="Avatar",Position=UDim2.fromOffset(8,5),Size=UDim2.fromOffset(38,38),
+        BackgroundColor3=rgb(32,47,65),BorderSizePixel=0,ZIndex=22,ScaleType=Enum.ScaleType.Crop,
+    })
+    round(portrait,10)
+    local portraitPlaceholder=make("TextLabel",portrait,{
+        Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=LP.Name:sub(1,1):upper(),
+        Font=Enum.Font.GothamBold,TextSize=19,TextColor3=rgb(174,223,247),ZIndex=23,
+    })
+    task.spawn(function()
+        for attempt=1,3 do
+            if not portrait.Parent then return end
+            local ok,image,ready=pcall(function()
+                return P:GetUserThumbnailAsync(LP.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100)
+            end)
+            if ok and ready and type(image)=="string" and image~="" and portrait.Parent then
+                portrait.Image=image
+                portraitPlaceholder.Visible=false
+                return
+            end
+            if attempt<3 then task.wait(1) end
+        end
+    end)
+    local display=make("TextLabel",profile,{
+        Position=UDim2.fromOffset(56,6),Size=UDim2.fromOffset(284,18),BackgroundTransparency=1,
+        Text=LP.DisplayName,TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Left,
+        Font=Enum.Font.GothamBold,TextSize=13,TextColor3=C.text,ZIndex=22,
+    })
+    make("TextLabel",profile,{
+        Position=UDim2.fromOffset(56,25),Size=UDim2.fromOffset(284,16),BackgroundTransparency=1,
+        Text="@"..LP.Name,TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Left,
+        Font=Enum.Font.Gotham,TextSize=11,TextColor3=C.muted,ZIndex=22,
+    })
+    box(profile,351,10,1,28,C.border,22)
+    label(profile,"Язык",366,0,72,48,12,C.muted)
+    local langButtons={}
+    local function paintLanguages()
+        for code,button in pairs(langButtons) do
+            local selected=code==L.code
+            button.TextColor3=selected and rgb(12,24,36) or C.muted
+            button.BackgroundColor3=selected and rgb(146,224,240) or C.bind_bg
+        end
+    end
+    for index,entry in ipairs({{"ru","RU"},{"uk","UA"},{"en","EN"}}) do
+        local code=entry[1]
+        local choice=make("TextButton",profile,{
+            Position=UDim2.fromOffset(438+(index-1)*57,9),Size=UDim2.fromOffset(53,30),
+            Text=entry[2],Font=Enum.Font.GothamBold,TextSize=12,AutoButtonColor=false,
+            TextColor3=C.muted,BackgroundColor3=C.bind_bg,BorderSizePixel=0,ZIndex=23,
+        })
+        round(choice,8)
+        addRipple(choice,8)
+        langButtons[code]=choice
+        connect(choice.Activated,function()
+            if L.code==code then return end
+            L.select(code)
+            paintLanguages()
+            refreshBinds()
+            for _,update in ipairs(languageRefresh) do update() end
+            rebuildActiveHUD()
+            if state.updateSeasonLanguage then state.updateSeasonLanguage() end
+        end)
+    end
+    paintLanguages()
+
     local banner=box(header,294,2,322,62,C.panel,20)
     banner.ClipsDescendants=true
     local wave=box(banner,0,0,352,62,white,20)
@@ -1894,6 +2033,43 @@ local function buildGui()
         Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0.8),
             NumberSequenceKeypoint.new(0.5,0.12),NumberSequenceKeypoint.new(1,0.8)}),
     })
+    local frostArt=make("Frame",panel,{
+        Name="FrostCorners",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+        BorderSizePixel=0,Active=false,ZIndex=23,
+    })
+    local function crystalCorner(mirrorX,mirrorY)
+        local function point(x,y)
+            return mirrorX and WIDTH-x or x,mirrorY and HEIGHT-y or y
+        end
+        local function stroke(x1,y1,x2,y2,width,opacity)
+            x1,y1=point(x1,y1)
+            x2,y2=point(x2,y2)
+            local dx,dy=x2-x1,y2-y1
+            local branch=make("Frame",frostArt,{
+                AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromOffset((x1+x2)/2,(y1+y2)/2),
+                Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),width),
+                Rotation=math.deg(math.atan2(dy,dx)),BackgroundColor3=rgb(184,229,255),
+                BackgroundTransparency=opacity,BorderSizePixel=0,Active=false,ZIndex=23,
+            })
+            round(branch,2)
+        end
+        -- Delicate fern-like crystals, limited to the panel's empty side margins.
+        stroke(12,25,13,75,1.4,0.32)
+        for i=0,3 do
+            local y=30+i*11
+            local extent=10-i*1.55
+            stroke(13,y+7,13+extent,y-1,1.15,0.35+i*0.08)
+            stroke(13,y+7,6+i*0.45,y+2,1,0.5+i*0.07)
+            stroke(13+extent*0.55,y+3,13+extent*0.54,y-4,0.85,0.53)
+        end
+        stroke(13,28,28,18,1.2,0.38)
+        stroke(19,24,19,16,0.9,0.52)
+        stroke(23,21,27,25,0.8,0.59)
+    end
+    crystalCorner(false,false)
+    crystalCorner(true,false)
+    crystalCorner(false,true)
+    crystalCorner(true,true)
     local function updateSnow(dt)
         if not winterEnabled then return end
         snowTime=snowTime+dt
@@ -1906,10 +2082,12 @@ local function buildGui()
     local function applySeason()
         snowLayer.Visible=winterEnabled
         frost.Visible=winterEnabled
-        themeButton.Text=winterEnabled and "❄  Зимняя" or "Aurora"
+        frostArt.Visible=winterEnabled
+        themeButton.Text=winterEnabled and tr("❄  Зимняя") or "Aurora"
         themeButton.BackgroundColor3=winterEnabled and rgb(23,37,55) or C.card
         themeButton.TextColor3=winterEnabled and rgb(208,240,255) or C.muted
     end
+    state.updateSeasonLanguage=applySeason
     connect(themeButton.Activated,function()
         winterEnabled=not winterEnabled
         applySeason()
@@ -2087,7 +2265,7 @@ connect(U.InputBegan, function(input)
         if key == S[other] then
             local btn = state.bindButtons[state.binding]
             if btn and btn.Parent then
-                btn.Text = "Клавиша занята"
+                btn.Text = tr("Клавиша занята")
                 btn.TextColor3 = C.danger
             end
             return
