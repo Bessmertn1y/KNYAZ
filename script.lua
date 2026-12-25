@@ -1184,6 +1184,7 @@ end
 
 local function setFlight(value)
     S.fly=value
+    saveSettings()
     if state.flySwitch then state.flySwitch(value) end
     updateActiveHUD()
 end
@@ -2003,7 +2004,7 @@ local function buildGui()
     label(flightRow,"Скорость полёта",18,69,220,25,13,C.muted)
     makeSlider(flightRow,69,S.flySpeed,10,150,true,
         function(v) return tostring(math.floor(v + 0.5)) end,
-        function(v) S.flySpeed = v end)
+        function(v) S.flySpeed = v; saveSettings() end)
     -- Profile / language footer. Only the current player's public avatar and names are displayed.
     local profile=box(panel,28,HEIGHT-106,624,48,C.card,21,12)
     profile.Name="ProfileFooter"
@@ -2388,6 +2389,7 @@ connect(U.InputBegan, function(input)
             return
         end
         S[state.binding] = key
+        if state.binding == "flyKey" then saveSettings() end
         state.binding = nil
         refreshBinds()
         return
