@@ -934,28 +934,28 @@ end
 --  МЕНЮ (без изменений)
 -- ══════════════════════════════════════════════════════════════════════════
 local C = {
-    panel     = Color3.fromRGB(14, 16, 22),
-    panel_top = Color3.fromRGB(22, 25, 34),
-    card      = Color3.fromRGB(26, 30, 40),
-    card_top  = Color3.fromRGB(32, 37, 49),
-    border    = Color3.fromRGB(56, 64, 82),
-    text      = Color3.fromRGB(244, 247, 252),
-    muted     = Color3.fromRGB(160, 172, 190),
-    off       = Color3.fromRGB(52, 58, 74),
-    accent    = Color3.fromRGB(70, 139, 255),
-    accent2   = Color3.fromRGB(0, 200, 255),
+    panel     = Color3.fromRGB(15, 19, 28),
+    panel_top = Color3.fromRGB(23, 30, 43),
+    card      = Color3.fromRGB(25, 32, 45),
+    card_top  = Color3.fromRGB(30, 39, 54),
+    border    = Color3.fromRGB(63, 79, 104),
+    text      = Color3.fromRGB(240, 245, 255),
+    muted     = Color3.fromRGB(159, 177, 201),
+    off       = Color3.fromRGB(49, 61, 79),
+    accent    = Color3.fromRGB(57, 111, 224),
+    accent2   = Color3.fromRGB(66, 207, 234),
     danger    = Color3.fromRGB(255, 113, 113),
     cyan      = Color3.fromRGB(0, 220, 220),
-    bind_bg   = Color3.fromRGB(52, 58, 76),
-    bind_bg_h = Color3.fromRGB(42, 48, 64),
-    bind_bd   = Color3.fromRGB(96, 108, 132),
-    esp_acc   = Color3.fromRGB(0, 200, 255),
-    aim_acc   = Color3.fromRGB(70, 139, 255),
-    nc_acc    = Color3.fromRGB(170, 110, 255),
-    bind_acc  = Color3.fromRGB(255, 170, 60),
-    creator   = Color3.fromRGB(190, 200, 220),
+    bind_bg   = Color3.fromRGB(17, 24, 37),
+    bind_bg_h = Color3.fromRGB(38, 55, 78),
+    bind_bd   = Color3.fromRGB(82, 105, 137),
+    esp_acc   = Color3.fromRGB(67, 200, 231),
+    aim_acc   = Color3.fromRGB(102, 145, 246),
+    nc_acc    = Color3.fromRGB(166, 141, 234),
+    bind_acc  = Color3.fromRGB(107, 134, 168),
+    creator   = Color3.fromRGB(141, 160, 186),
 }
-local WIDTH, HEIGHT = 420, 680
+local WIDTH, HEIGHT = 460, 650
 
 local function buildGui()
     table.clear(state.bindButtons)
@@ -1002,7 +1002,7 @@ local function buildGui()
     local function border(obj, color, transparency)
         make("UIStroke", obj, {Color = color or C.border, Thickness = 1, Transparency = transparency or 0.3})
     end
-    round(panel, 16); border(panel, C.border, 0.25)
+    round(panel, 18); border(panel, C.border, 0.22)
     make("UIGradient", panel, {
         Rotation = 90,
         Color = ColorSequence.new({
@@ -1036,29 +1036,34 @@ local function buildGui()
     end
 
     local header = make("Frame", panel, {
-        Name = "Header", Size = UDim2.fromOffset(WIDTH, 46),
+        Name = "Header", Size = UDim2.fromOffset(WIDTH, 56),
         BackgroundTransparency = 1, Active = true, ZIndex = 21,
+    })
+    make("Frame", header, {
+        Size = UDim2.fromOffset(3, 36), Position = UDim2.fromOffset(12, 10),
+        BackgroundColor3 = C.accent2, BorderSizePixel = 0,
+        ZIndex = 21
     })
     local dragGrip = make("TextButton", header, {
         Name = "DragGrip", Text = "", AutoButtonColor = false,
         BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(WIDTH, 46), ZIndex = 21,
+        Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(WIDTH, 56), ZIndex = 21,
     })
     local title = make("TextLabel", header, {
-        Text = "CHILE PROJECT", Font = Enum.Font.GothamBold, TextSize = 19,
+        Text = "CHILE PROJECT", Font = Enum.Font.GothamBold, TextSize = 21,
         TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
-        BackgroundTransparency = 1, Position = UDim2.fromOffset(18, 2),
-        Size = UDim2.fromOffset(260, 26), ZIndex = 22,
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(22, 6),
+        Size = UDim2.fromOffset(300, 28), ZIndex = 22,
     })
     make("UIGradient", title, {
         Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, C.accent),
-            ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(0, C.text),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(166, 203, 255)),
         }),
     })
     make("TextLabel", header, {
         BackgroundTransparency = 1, Text = "ESP • SilentAIM • NoClip",
-        Position = UDim2.fromOffset(18, 26), Size = UDim2.fromOffset(260, 16),
+        Position = UDim2.fromOffset(22, 34), Size = UDim2.fromOffset(300, 16),
         Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.muted,
         TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 22,
     })
@@ -1066,14 +1071,14 @@ local function buildGui()
     local close = make("TextButton", header, {
         Text = "×", AutoButtonColor = false, Font = Enum.Font.GothamMedium,
         TextSize = 24, TextColor3 = C.muted, BackgroundColor3 = C.card,
-        BorderSizePixel = 0, Position = UDim2.fromOffset(WIDTH - 46, 8),
-        Size = UDim2.fromOffset(33, 30), ZIndex = 23
+        BorderSizePixel = 0, Position = UDim2.fromOffset(WIDTH - 48, 12),
+        Size = UDim2.fromOffset(34, 34), ZIndex = 23
     })
     round(close, 8); border(close, C.border, 0.4)
 
     local tabBar = make("Frame", panel, {
-        Position = UDim2.fromOffset(12, 50),
-        Size = UDim2.fromOffset(WIDTH - 24, 36),
+        Position = UDim2.fromOffset(12, 62),
+        Size = UDim2.fromOffset(WIDTH - 24, 38),
         BackgroundTransparency = 1, ZIndex = 21
     })
 
@@ -1082,7 +1087,7 @@ local function buildGui()
             Text = name, AutoButtonColor = false, Font = Enum.Font.GothamBold,
             TextSize = 13, TextColor3 = C.muted, BackgroundColor3 = C.card,
             BorderSizePixel = 0, Position = UDim2.fromOffset(x, 0),
-            Size = UDim2.fromOffset(width, 36), ZIndex = 22
+            Size = UDim2.fromOffset(width, 38), ZIndex = 22
         })
         round(btn, 9); border(btn, C.border, 0.4)
         return btn
@@ -1116,18 +1121,18 @@ local function buildGui()
 
     local function makeScroll(contentHeight)
         return make("ScrollingFrame", panel, {
-            Position = UDim2.fromOffset(12, 92),
-            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 132),
+            Position = UDim2.fromOffset(12, 110),
+            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 150),
             BackgroundTransparency = 1, BorderSizePixel = 0,
-            ScrollBarThickness = 4, ScrollBarImageColor3 = C.border,
+            ScrollBarThickness = 3, ScrollBarImageColor3 = C.muted,
             CanvasSize = UDim2.fromOffset(0, contentHeight),
             ScrollingDirection = Enum.ScrollingDirection.Y,
             ClipsDescendants = true, ZIndex = 21, Visible = false
         })
     end
 
-    local scrollESP = makeScroll(480)
-    local scrollCombo = makeScroll(384)
+    local scrollESP = makeScroll(492)
+    local scrollCombo = makeScroll(330)
     state.scrollESP = scrollESP
     state.scrollCombo = scrollCombo
 
@@ -1138,7 +1143,7 @@ local function buildGui()
             BackgroundColor3 = C.card, BorderSizePixel = 0,
             ClipsDescendants = false, ZIndex = 21
         })
-        round(row, 10); border(row, C.border, 0.45)
+        round(row, 12); border(row, C.border, 0.48)
         make("UIGradient", row, {
             Rotation = 90,
             Color = ColorSequence.new({
@@ -1148,8 +1153,8 @@ local function buildGui()
         })
         if accent then
             local stripe = make("Frame", row, {
-                Size = UDim2.fromOffset(4, height - 12),
-                Position = UDim2.fromOffset(6, 6),
+                Size = UDim2.fromOffset(3, height - 16),
+                Position = UDim2.fromOffset(7, 8),
                 BackgroundColor3 = accent, BorderSizePixel = 0, ZIndex = 24,
             })
             round(stripe, 2)
@@ -1159,7 +1164,7 @@ local function buildGui()
 
     local function makeSwitch(row, y, initial, changed)
         local switch = make("TextButton", row, {
-            Position = UDim2.fromOffset(340, y), Size = UDim2.fromOffset(48, 26),
+            Position = UDim2.fromOffset(376, y), Size = UDim2.fromOffset(48, 26),
             BackgroundColor3 = C.off, BorderSizePixel = 0, Text = "",
             AutoButtonColor = false, ZIndex = 23
         })
@@ -1190,25 +1195,25 @@ local function buildGui()
     local function makeSlider(row, y, initial, minV, maxV, integer, fmt, changed)
         local valueLabel = make("TextLabel", row, {
             BackgroundTransparency = 1, Text = fmt(initial),
-            Position = UDim2.fromOffset(340, y), Size = UDim2.fromOffset(48, 25),
+            Position = UDim2.fromOffset(374, y), Size = UDim2.fromOffset(50, 25),
             Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text,
             TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 25,
         })
         local slider = make("TextButton", row, {
-            Position = UDim2.fromOffset(130, y - 1), Size = UDim2.fromOffset(200, 26),
+            Position = UDim2.fromOffset(200, y - 1), Size = UDim2.fromOffset(162, 26),
             BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
             ZIndex = 23, Active = true
         })
         local bar = make("Frame", slider, {
-            Position = UDim2.new(0, 3, 0.5, -3), Size = UDim2.new(1, -6, 0, 6),
+            Position = UDim2.new(0, 3, 0.5, -4), Size = UDim2.new(1, -6, 0, 8),
             BackgroundColor3 = C.off, BorderSizePixel = 0, ZIndex = 23
         })
-        round(bar, 3)
+        round(bar, 4)
         local fill = make("Frame", bar, {
             Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.accent,
             BorderSizePixel = 0, ZIndex = 24
         })
-        round(fill, 3)
+        round(fill, 4)
         make("UIGradient", fill, {
             Color = ColorSequence.new({
                 ColorSequenceKeypoint.new(0, C.accent),
@@ -1216,11 +1221,11 @@ local function buildGui()
             }),
         })
         local thumb = make("Frame", bar, {
-            Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.text,
             BorderSizePixel = 0, ZIndex = 25
         })
-        round(thumb, 7)
+        round(thumb, 8)
         make("UIStroke", thumb, { Color = Color3.fromRGB(0, 0, 0), Thickness = 1, Transparency = 0.5 })
         local current = initial
         local function visual(value)
@@ -1294,7 +1299,7 @@ local function buildGui()
         local row = card(parent, y, 44, C.bind_acc)
         label(row, title, 18, 0, 200, 44, 13, C.text, true)
         local button = make("TextButton", row, {
-            Position = UDim2.fromOffset(220, 8), Size = UDim2.fromOffset(150, 28),
+            Position = UDim2.fromOffset(274, 8), Size = UDim2.fromOffset(150, 28),
             Text = keyName(S[field]), TextSize = 12, TextColor3 = C.text,
             Font = Enum.Font.GothamBold, BackgroundColor3 = C.bind_bg,
             AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 23
