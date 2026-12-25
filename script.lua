@@ -832,10 +832,24 @@ local function buildActiveHUD()
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -16, 0, 16),
         Size = UDim2.fromOffset(150, 30),
-        BackgroundTransparency = 1,
+        BackgroundColor3 = Color3.fromRGB(16,20,33), BackgroundTransparency = 0.08,
         ZIndex = 40,
         Visible = false,
     })
+    make("UICorner",hud,{CornerRadius=UDim.new(0,11)})
+    local rim=make("UIStroke",hud,{Thickness=1,Transparency=0.22,Color=Color3.new(1,1,1)})
+    local key=ColorSequenceKeypoint.new
+    local gradient=make("UIGradient",rim,{Rotation=28,Color=ColorSequence.new({
+        key(0,Color3.fromRGB(91,248,227)),key(0.38,Color3.fromRGB(111,145,245)),
+        key(0.65,Color3.fromRGB(183,139,255)),key(1,Color3.fromRGB(91,248,227))
+    })})
+    local sheen=T:Create(gradient,TweenInfo.new(4.2,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),
+        {Offset=Vector2.new(0.32,0)})
+    gradient.Offset=Vector2.new(-0.32,0)
+    connect(hud:GetPropertyChangedSignal("Visible"),function()
+        if hud.Visible then sheen:Play() else sheen:Pause() end
+    end)
+    connect(hud.Destroying,function() sheen:Cancel() end)
     state.activeHUD = hud
     state.activeRows = {}
     return hud
@@ -851,16 +865,16 @@ local function rebuildActiveHUD()
 
     local entries = {}
     if S.enabled then
-        table.insert(entries, {"ESP", Color3.fromRGB(0, 200, 255)})
-        if S.skeleton.enabled then table.insert(entries, {"Скелет", Color3.fromRGB(0, 220, 220)}) end
-        if S.head.enabled then table.insert(entries, {"Голова", Color3.fromRGB(0, 220, 220)}) end
-        if S.direction.enabled then table.insert(entries, {"Взгляд", Color3.fromRGB(0, 220, 220)}) end
+        table.insert(entries, {"ESP", Color3.fromRGB(91, 248, 227)})
+        if S.skeleton.enabled then table.insert(entries, {"Скелет", Color3.fromRGB(117, 217, 240)}) end
+        if S.head.enabled then table.insert(entries, {"Голова", Color3.fromRGB(117, 217, 240)}) end
+        if S.direction.enabled then table.insert(entries, {"Взгляд", Color3.fromRGB(117, 217, 240)}) end
     end
     if S.silentaim.enabled then
-        table.insert(entries, {"SilentAIM", Color3.fromRGB(70, 139, 255)})
+        table.insert(entries, {"SilentAIM", Color3.fromRGB(183, 139, 255)})
     end
     if S.noclip then
-        table.insert(entries, {"NoClip", Color3.fromRGB(170, 110, 255)})
+        table.insert(entries, {"NoClip", Color3.fromRGB(248, 162, 218)})
     end
 
     local rowH = 26
@@ -877,39 +891,34 @@ local function rebuildActiveHUD()
     for i, entry in ipairs(entries) do
         local text, color = entry[1], entry[2]
         local y = (i - 1) * (rowH + gap)
-        local row = make("Frame", hud, {
-            Position = UDim2.fromOffset(0, y),
-            Size = UDim2.fromOffset(150, rowH),
-            BackgroundColor3 = Color3.fromRGB(14, 16, 22),
-            BackgroundTransparency = 0.25,
-            BorderSizePixel = 0,
-            ZIndex = 41,
+        local row=make("Frame",hud,{
+            Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(150,rowH),
+            BackgroundTransparency=1,BorderSizePixel=0,ZIndex=41
         })
-        make("UICorner", row, {CornerRadius = UDim.new(0, 8)})
-        make("UIStroke", row, {Color = Color3.fromRGB(56, 64, 82), Thickness = 1, Transparency = 0.45})
-        local stripe = make("Frame", row, {
-            Size = UDim2.fromOffset(3, rowH - 10),
-            Position = UDim2.fromOffset(6, 5),
-            BackgroundColor3 = color,
-            BorderSizePixel = 0,
-            ZIndex = 42,
-        })
-        make("UICorner", stripe, {CornerRadius = UDim.new(0, 2)})
-        make("TextLabel", row, {
-            BackgroundTransparency = 1, Text = text,
-            Position = UDim2.fromOffset(16, 0), Size = UDim2.fromOffset(110, rowH),
-            Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Color3.fromRGB(244, 247, 252),
-            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 42,
-        })
-        local dot = make("Frame", row, {
-            Size = UDim2.fromOffset(7, 7),
-            Position = UDim2.fromOffset(133, rowH / 2 - 3.5),
-            BackgroundColor3 = color,
-            BorderSizePixel = 0,
-            ZIndex = 42,
-        })
-        make("UICorner", dot, {CornerRadius = UDim.new(1, 0)})
-        state.activeRows[#state.activeRows + 1] = row
+        if i>1 then
+            make("Frame",row,{Position=UDim2.fromOffset(12,-2),Size=UDim2.fromOffset(126,1),
+                BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(55,66,88),BackgroundTransparency=0.46,ZIndex=42})
+        end
+        local nested=i>1 and text~="SilentAIM" and text~="NoClip"
+        local x=nested and 26 or 12
+        make("TextLabel",row,{BackgroundTransparency=1,Text=text,
+            Position=UDim2.fromOffset(x,0),Size=UDim2.fromOffset(120-x,rowH),
+            Font=nested and Enum.Font.GothamMedium or Enum.Font.GothamBold,
+            TextSize=12,TextColor3=nested and Color3.fromRGB(201,215,239) or Color3.fromRGB(245,249,255),
+            TextXAlignment=Enum.TextXAlignment.Left,ZIndex=42})
+        if nested then
+            local tick=make("Frame",row,{Position=UDim2.fromOffset(12,12),Size=UDim2.fromOffset(7,2),
+                BackgroundColor3=color,BackgroundTransparency=0.35,BorderSizePixel=0,ZIndex=42})
+            make("UICorner",tick,{CornerRadius=UDim.new(1,0)})
+        end
+        for _,d in ipairs({14,7}) do
+            local light=make("Frame",row,{AnchorPoint=Vector2.new(0.5,0.5),
+                Position=UDim2.fromOffset(134,13),Size=UDim2.fromOffset(d,d),
+                BackgroundColor3=color,BackgroundTransparency=d==14 and 0.85 or 0,
+                BorderSizePixel=0,ZIndex=d==14 and 42 or 43})
+            make("UICorner",light,{CornerRadius=UDim.new(1,0)})
+        end
+        state.activeRows[#state.activeRows+1]=row
     end
 end
 
