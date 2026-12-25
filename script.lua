@@ -934,15 +934,15 @@ end
 --  МЕНЮ (без изменений)
 -- ══════════════════════════════════════════════════════════════════════════
 local C = {
-    panel     = Color3.fromRGB(15, 19, 28),
+    panel     = Color3.fromRGB(17, 21, 32),
     panel_top = Color3.fromRGB(23, 30, 43),
-    card      = Color3.fromRGB(25, 32, 45),
+    card      = Color3.fromRGB(27, 33, 48),
     card_top  = Color3.fromRGB(30, 39, 54),
     border    = Color3.fromRGB(63, 79, 104),
     text      = Color3.fromRGB(240, 245, 255),
-    muted     = Color3.fromRGB(159, 177, 201),
+    muted     = Color3.fromRGB(162, 178, 201),
     off       = Color3.fromRGB(49, 61, 79),
-    accent    = Color3.fromRGB(57, 111, 224),
+    accent    = Color3.fromRGB(108, 234, 222),
     accent2   = Color3.fromRGB(66, 207, 234),
     danger    = Color3.fromRGB(255, 113, 113),
     cyan      = Color3.fromRGB(0, 220, 220),
@@ -955,8 +955,7 @@ local C = {
     bind_acc  = Color3.fromRGB(107, 134, 168),
     creator   = Color3.fromRGB(141, 160, 186),
 }
-local WIDTH, HEIGHT = 460, 650
-
+local WIDTH, HEIGHT = 680, 646
 local function buildGui()
     table.clear(state.bindButtons)
     state.activeSlider = nil
@@ -1002,28 +1001,25 @@ local function buildGui()
     local function border(obj, color, transparency)
         make("UIStroke", obj, {Color = color or C.border, Thickness = 1, Transparency = transparency or 0.3})
     end
-    round(panel, 18); border(panel, C.border, 0.22)
-    make("UIGradient", panel, {
-        Rotation = 90,
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, C.panel_top),
-            ColorSequenceKeypoint.new(1, C.panel),
-        }),
-    })
-
-    make("ImageLabel", panel, {
-        Name = "Shadow",
-        Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
-        Size = UDim2.fromOffset(WIDTH + 60, HEIGHT + 60),
-        BackgroundTransparency = 1,
-        Image = "rbxassetid://6014261993",
-        ImageColor3 = Color3.new(0, 0, 0),
-        ImageTransparency = 0.45,
-        ScaleType = Enum.ScaleType.Slice,
-        SliceCenter = Rect.new(49, 49, 450, 450),
-        ZIndex = 0,
-    })
-
+    round(panel,22)
+    local rgb = Color3.fromRGB
+    local white = rgb(255,255,255)
+    C.accent,C.accent2=rgb(91,248,227),rgb(183,139,255)
+    local moving={}
+    local function tint(fn) fn(C.accent,C.accent2) end
+    local function box(parent,x,y,w,h,color,z,r)
+        local o=make("Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+            BackgroundColor3=color,BorderSizePixel=0,ZIndex=z})
+        if r then round(o,r) end
+        return o
+    end
+    local function glow(obj,angle)
+        local g=make("UIGradient",obj,{Rotation=angle})
+        tint(function(u,v) local k=ColorSequenceKeypoint.new
+            g.Color=ColorSequence.new({k(0,u),k(0.32,v),k(0.53,rgb(193,244,255)),k(0.72,u),k(1,v)}) end)
+        table.insert(moving,g)
+    end
+    glow(make("UIStroke",panel,{Color=white,Thickness=1.5,Transparency=0.09}),26)
     local function label(parent, content, x, y, w, h, size, color, bold)
         return make("TextLabel", parent, {
             BackgroundTransparency = 1, Text = content,
@@ -1035,136 +1031,51 @@ local function buildGui()
         })
     end
 
-    local header = make("Frame", panel, {
-        Name = "Header", Size = UDim2.fromOffset(WIDTH, 56),
-        BackgroundTransparency = 1, Active = true, ZIndex = 21,
-    })
-    make("Frame", header, {
-        Size = UDim2.fromOffset(3, 36), Position = UDim2.fromOffset(12, 10),
-        BackgroundColor3 = C.accent2, BorderSizePixel = 0,
-        ZIndex = 21
-    })
-    local dragGrip = make("TextButton", header, {
-        Name = "DragGrip", Text = "", AutoButtonColor = false,
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(WIDTH, 56), ZIndex = 21,
-    })
-    local title = make("TextLabel", header, {
-        Text = "CHILE PROJECT", Font = Enum.Font.GothamBold, TextSize = 21,
-        TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
-        BackgroundTransparency = 1, Position = UDim2.fromOffset(22, 6),
-        Size = UDim2.fromOffset(300, 28), ZIndex = 22,
-    })
-    make("UIGradient", title, {
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, C.text),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(166, 203, 255)),
-        }),
-    })
-    make("TextLabel", header, {
-        BackgroundTransparency = 1, Text = "ESP • SilentAIM • NoClip",
-        Position = UDim2.fromOffset(22, 34), Size = UDim2.fromOffset(300, 16),
-        Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.muted,
-        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 22,
-    })
-
-    local close = make("TextButton", header, {
-        Text = "×", AutoButtonColor = false, Font = Enum.Font.GothamMedium,
-        TextSize = 24, TextColor3 = C.muted, BackgroundColor3 = C.card,
-        BorderSizePixel = 0, Position = UDim2.fromOffset(WIDTH - 48, 12),
-        Size = UDim2.fromOffset(34, 34), ZIndex = 23
-    })
-    round(close, 8); border(close, C.border, 0.4)
-
-    local tabBar = make("Frame", panel, {
-        Position = UDim2.fromOffset(12, 62),
-        Size = UDim2.fromOffset(WIDTH - 24, 38),
-        BackgroundTransparency = 1, ZIndex = 21
-    })
-
-    local function makeTab(name, x, width)
-        local btn = make("TextButton", tabBar, {
-            Text = name, AutoButtonColor = false, Font = Enum.Font.GothamBold,
-            TextSize = 13, TextColor3 = C.muted, BackgroundColor3 = C.card,
-            BorderSizePixel = 0, Position = UDim2.fromOffset(x, 0),
-            Size = UDim2.fromOffset(width, 38), ZIndex = 22
-        })
-        round(btn, 9); border(btn, C.border, 0.4)
-        return btn
+    local header=box(panel,0,0,WIDTH,66,white,21)
+    header.Name="Header"
+    header.BackgroundTransparency=1
+    local dragGrip=make("TextButton",header,{Name="DragGrip",Text="",BackgroundTransparency=1,
+        Size=UDim2.fromScale(1,1),ZIndex=21})
+    local left=box(header,33,22,8,25,white,22,2)
+    local right=box(header,46,18,8,25,white,22,2)
+    left.Rotation=23
+    right.Rotation=23
+    tint(function(u,v) left.BackgroundColor3=u right.BackgroundColor3=v end)
+    local brand=label(header,"C H I L E   P R O J E C T",70,0,310,66,16,C.text,true)
+    brand.Font=Enum.Font.GothamBold
+    local close=make("TextButton",header,{Text="×",Font=Enum.Font.Gotham,TextSize=22,
+        TextColor3=C.muted,BackgroundTransparency=1,Position=UDim2.fromOffset(WIDTH-49,15),
+        Size=UDim2.fromOffset(36,36),ZIndex=24})
+    box(panel,0,66,WIDTH,1,rgb(34,40,54),21)
+    local function tab(text,x,y,w)
+        local t=make("TextButton",panel,{Text=text,TextSize=16,Font=Enum.Font.GothamMedium,
+            BackgroundTransparency=1,TextColor3=C.muted,Position=UDim2.fromOffset(x,y),
+            Size=UDim2.fromOffset(w,44),ZIndex=22})
+        local line=box(t,0,42,w,3,white,23,2)
+        line.Name="Indicator"
+        glow(line,0)
+        return t
     end
-
-    local tabW = (WIDTH - 24 - 6) / 2
-    local tabESP = makeTab("ESP", 0, tabW)
-    local tabCombo = makeTab("Combo", tabW + 6, tabW)
-    state.tabESP = tabESP
-    state.tabCombo = tabCombo
-
-    local creatorLabel = make("TextLabel", panel, {
-        Name = "CreatorLabel",
-        BackgroundTransparency = 1,
-        Text = "🔗  Создатель — https://t.me/Gde_Chile",
-        Position = UDim2.fromOffset(12, HEIGHT - 30),
-        Size = UDim2.fromOffset(WIDTH - 24, 22),
-        Font = Enum.Font.GothamMedium,
-        TextSize = 12,
-        TextColor3 = C.creator,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        TextYAlignment = Enum.TextYAlignment.Center,
-        ZIndex = 22
-    })
-    make("Frame", panel, {
-        Position = UDim2.fromOffset(18, HEIGHT - 38),
-        Size = UDim2.fromOffset(WIDTH - 36, 1),
-        BackgroundColor3 = C.border, BackgroundTransparency = 0.5,
-        BorderSizePixel = 0, ZIndex = 22,
-    })
-
-    local function makeScroll(contentHeight)
-        return make("ScrollingFrame", panel, {
-            Position = UDim2.fromOffset(12, 110),
-            Size = UDim2.fromOffset(WIDTH - 24, HEIGHT - 150),
-            BackgroundTransparency = 1, BorderSizePixel = 0,
-            ScrollBarThickness = 3, ScrollBarImageColor3 = C.muted,
-            CanvasSize = UDim2.fromOffset(0, contentHeight),
-            ScrollingDirection = Enum.ScrollingDirection.Y,
-            ClipsDescendants = true, ZIndex = 21, Visible = false
-        })
+    local tabESP=tab("ESP",28,77,54)
+    local tabCombo=tab("Combo",104,77,75)
+    state.tabESP,state.tabCombo=tabESP,tabCombo
+    local function makeScroll(height,top)
+        return make("ScrollingFrame",panel,{Position=UDim2.fromOffset(28,top),
+            Size=UDim2.fromOffset(624,HEIGHT-14-top),CanvasSize=UDim2.fromOffset(0,height),
+            BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.muted,
+            ScrollingDirection=Enum.ScrollingDirection.Y,ClipsDescendants=true,ZIndex=21,Visible=false})
     end
-
-    local scrollESP = makeScroll(492)
-    local scrollCombo = makeScroll(330)
-    state.scrollESP = scrollESP
-    state.scrollCombo = scrollCombo
-
-    local function card(parent, y, height, accent)
-        local row = make("Frame", parent, {
-            Position = UDim2.fromOffset(0, y),
-            Size = UDim2.fromOffset(WIDTH - 24, height),
-            BackgroundColor3 = C.card, BorderSizePixel = 0,
-            ClipsDescendants = false, ZIndex = 21
-        })
-        round(row, 12); border(row, C.border, 0.48)
-        make("UIGradient", row, {
-            Rotation = 90,
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, C.card_top),
-                ColorSequenceKeypoint.new(1, C.card),
-            }),
-        })
-        if accent then
-            local stripe = make("Frame", row, {
-                Size = UDim2.fromOffset(3, height - 16),
-                Position = UDim2.fromOffset(7, 8),
-                BackgroundColor3 = accent, BorderSizePixel = 0, ZIndex = 24,
-            })
-            round(stripe, 2)
-        end
+    local scrollESP=makeScroll(492,140)
+    local scrollCombo=makeScroll(330,140)
+    state.scrollESP,state.scrollCombo=scrollESP,scrollCombo
+    local function card(parent,y,height,accent)
+        local row=box(parent,0,y,620,height,C.card,21,14)
+        border(row,C.border,0.72)
         return row
     end
-
     local function makeSwitch(row, y, initial, changed)
         local switch = make("TextButton", row, {
-            Position = UDim2.fromOffset(376, y), Size = UDim2.fromOffset(48, 26),
+            Position = UDim2.fromOffset(550, y), Size = UDim2.fromOffset(48, 26),
             BackgroundColor3 = C.off, BorderSizePixel = 0, Text = "",
             AutoButtonColor = false, ZIndex = 23
         })
@@ -1181,9 +1092,9 @@ local function buildGui()
             current = value
             switch.BackgroundColor3 = value and C.accent or C.off
             knob.Position = UDim2.fromOffset(value and 25 or 3, 3)
-            knob.BackgroundColor3 = value and Color3.new(1, 1, 1) or C.text
+            knob.BackgroundColor3 = value and C.panel or C.text
         end
-        set(initial)
+        tint(function() set(current) end)
         connect(switch.Activated, function()
             local nextValue = not current
             changed(nextValue)
@@ -1195,17 +1106,17 @@ local function buildGui()
     local function makeSlider(row, y, initial, minV, maxV, integer, fmt, changed)
         local valueLabel = make("TextLabel", row, {
             BackgroundTransparency = 1, Text = fmt(initial),
-            Position = UDim2.fromOffset(374, y), Size = UDim2.fromOffset(50, 25),
+            Position = UDim2.fromOffset(536, y), Size = UDim2.fromOffset(62, 25),
             Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text,
             TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 25,
         })
         local slider = make("TextButton", row, {
-            Position = UDim2.fromOffset(200, y - 1), Size = UDim2.fromOffset(162, 26),
+            Position = UDim2.fromOffset(262, y - 1), Size = UDim2.fromOffset(262, 26),
             BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
             ZIndex = 23, Active = true
         })
         local bar = make("Frame", slider, {
-            Position = UDim2.new(0, 3, 0.5, -4), Size = UDim2.new(1, -6, 0, 8),
+            Position = UDim2.new(0, 3, 0.5, -2), Size = UDim2.new(1, -6, 0, 4),
             BackgroundColor3 = C.off, BorderSizePixel = 0, ZIndex = 23
         })
         round(bar, 4)
@@ -1214,18 +1125,17 @@ local function buildGui()
             BorderSizePixel = 0, ZIndex = 24
         })
         round(fill, 4)
-        make("UIGradient", fill, {
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, C.accent),
-                ColorSequenceKeypoint.new(1, C.accent2),
-            }),
-        })
         local thumb = make("Frame", bar, {
             Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.text,
             BorderSizePixel = 0, ZIndex = 25
         })
         round(thumb, 8)
+        tint(function(u)
+            fill.BackgroundColor3=u
+            thumb.BackgroundColor3=u
+            valueLabel.TextColor3=u
+        end)
         make("UIStroke", thumb, { Color = Color3.fromRGB(0, 0, 0), Thickness = 1, Transparency = 0.5 })
         local current = initial
         local function visual(value)
@@ -1299,7 +1209,7 @@ local function buildGui()
         local row = card(parent, y, 44, C.bind_acc)
         label(row, title, 18, 0, 200, 44, 13, C.text, true)
         local button = make("TextButton", row, {
-            Position = UDim2.fromOffset(274, 8), Size = UDim2.fromOffset(150, 28),
+            Position = UDim2.fromOffset(448, 8), Size = UDim2.fromOffset(150, 28),
             Text = keyName(S[field]), TextSize = 12, TextColor3 = C.text,
             Font = Enum.Font.GothamBold, BackgroundColor3 = C.bind_bg,
             AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 23
@@ -1368,23 +1278,81 @@ local function buildGui()
 
     makeBind(scrollCombo, "Клавиша SilentAIM", 282, "aimKey")
 
-    local function refreshTabs()
-        tabESP.TextColor3 = state.activeTab == "ESP" and C.text or C.muted
-        tabESP.BackgroundColor3 = state.activeTab == "ESP" and C.accent or C.card
-        tabCombo.TextColor3 = state.activeTab == "Combo" and C.text or C.muted
-        tabCombo.BackgroundColor3 = state.activeTab == "Combo" and C.accent or C.card
-        scrollESP.Visible = state.activeTab == "ESP"
-        scrollCombo.Visible = state.activeTab == "Combo"
+    local banner=box(header,294,2,322,62,C.panel,20)
+    banner.ClipsDescendants=true
+    local wave=box(banner,0,0,352,62,white,20)
+    wave.BackgroundTransparency=1
+    local edge=rgb(221,255,255)
+    for i=0,351 do
+        local x=i/351
+        local col=box(wave,i,0,2,62,white,20)
+        local a=0.25+1.35*(x-0.47)^2
+        local b=0.13+0.87*(1-x)^2
+        local fade=math.clamp(math.min(x,1-x)*6-0.53,0,1)
+        local times={0,1}
+        for _,center in ipairs({a,b}) do
+            for _,delta in ipairs({-0.25,-0.08,-0.018,0,0.018,0.08,0.25}) do
+                local h=center+delta
+                if h>0.001 and h<0.999 then table.insert(times,h) end
+            end
+        end
+        table.sort(times)
+        local points={}
+        local last=-1
+        for _,h in ipairs(times) do
+            if h-last>0.0001 then
+                local c=C.panel
+                for _,d in ipairs({h-a,h-b}) do
+                    c=c:Lerp(d<0 and C.accent or C.accent2,0.87*math.exp(-math.abs(d)*8))
+                    c=c:Lerp(edge,0.75*math.exp(-d*d*6200))
+                end
+                local f=fade*math.clamp(math.min(h,1-h)*9,0,1)
+                table.insert(points,ColorSequenceKeypoint.new(h,C.panel:Lerp(c,f)))
+                last=h
+            end
+        end
+        make("UIGradient",col,{Rotation=90,Color=ColorSequence.new(points)})
     end
-
-    local function setTab(name)
-        state.activeTab = name
-        refreshTabs()
+    local anims={}
+    local function sync()
+        for _,t in ipairs(anims) do
+            if panel.Visible and gui.Enabled then t:Play() else t:Pause() end
+        end
     end
-
-    connect(tabESP.Activated, function() setTab("ESP") end)
-    connect(tabCombo.Activated, function() setTab("Combo") end)
-    refreshTabs()
+    local function stop()
+        for _,t in ipairs(anims) do t:Cancel() end
+        table.clear(anims)
+    end
+    local function animate()
+        stop()
+        local info=TweenInfo.new(4.2,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true)
+        for _,g in ipairs(moving) do
+            g.Offset=Vector2.new(-0.26,0)
+            table.insert(anims,T:Create(g,info,{Offset=Vector2.new(0.26,0)}))
+        end
+        wave.Position=UDim2.fromOffset(0,0)
+        table.insert(anims,T:Create(wave,info,{Position=UDim2.fromOffset(-28,0)}))
+        sync()
+    end
+    connect(panel:GetPropertyChangedSignal("Visible"),sync)
+    connect(gui:GetPropertyChangedSignal("Enabled"),sync)
+    connect(panel.Destroying,stop)
+    animate()
+    local function page(name)
+        state.activeTab=name
+        for _,t in ipairs({tabESP,tabCombo}) do
+            local selected=t.Text==name
+            t.TextColor3=selected and C.text or C.muted
+            t.Indicator.Visible=selected
+        end
+        scrollESP.Visible=name=="ESP"
+        scrollCombo.Visible=name=="Combo"
+        state.binding=nil
+        refreshBinds()
+    end
+    connect(tabESP.Activated,function() page("ESP") end)
+    connect(tabCombo.Activated,function() page("Combo") end)
+    page(state.activeTab)
 
     local function setMenuVisible(value)
         panel.Visible = value
