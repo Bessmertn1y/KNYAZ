@@ -1242,75 +1242,177 @@ end
 --  КЛЮЧ-ГЕЙТ (CHILE-SAN-DIEGO-2027)
 -- ══════════════════════════════════════════════════════════════════════════
 local function buildKeyGate(gui)
-    local gate = make("Frame", gui, {
-        Name = "KeyGate",
-        Size = UDim2.fromOffset(360, 190),
-        Position = UDim2.fromScale(0.5, 0.5),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        BackgroundColor3 = C.panel,
-        BorderSizePixel = 0, ZIndex = 200, Active = true, Visible = true,
+    -- Key System 2.0: winter Aurora presentation only.
+    local rgb=Color3.fromRGB
+    local mint,ice,lavender=rgb(106,244,231),rgb(193,234,255),rgb(183,151,255)
+    local dark=rgb(27,35,51)
+    local W,H=460,306
+    local gate=make("CanvasGroup",gui,{
+        Name="KeyGate",Size=UDim2.fromOffset(W,H),Position=UDim2.fromScale(0.5,0.5),
+        AnchorPoint=Vector2.new(0.5,0.5),BackgroundColor3=dark,
+        BorderSizePixel=0,ZIndex=200,Active=true,Visible=true,GroupTransparency=1,
     })
-    make("UICorner", gate, { CornerRadius = UDim.new(0, 14) })
-    make("UIStroke", gate, { Color = C.border, Thickness = 1, Transparency = 0.25 })
-    make("UIGradient", gate, {
-        Rotation = 90,
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, C.panel_top),
-            ColorSequenceKeypoint.new(1, C.panel),
-        }),
+    local scale=make("UIScale",gate,{Scale=1})
+    local function round(obj,r)
+        make("UICorner",obj,{CornerRadius=UDim.new(0,r)})
+    end
+    local function rect(parent,x,y,w,h,color,z,r)
+        local o=make("Frame",parent,{
+            Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+            BackgroundColor3=color,BorderSizePixel=0,ZIndex=z,Active=false,
+        })
+        if r then round(o,r) end
+        return o
+    end
+    local function caption(parent,content,x,y,w,h,size,color,font)
+        return make("TextLabel",parent,{
+            BackgroundTransparency=1,Text=content,Position=UDim2.fromOffset(x,y),
+            Size=UDim2.fromOffset(w,h),TextSize=size,TextColor3=color,Font=font,
+            TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,ZIndex=203,
+        })
+    end
+    local k=ColorSequenceKeypoint.new
+    local palette=ColorSequence.new({k(0,mint),k(0.38,ice),k(0.72,lavender),k(1,mint)})
+    round(gate,22)
+    local edge=make("UIStroke",gate,{Color=rgb(255,255,255),Thickness=1.6,Transparency=0.08})
+    local gradient=make("UIGradient",edge,{Color=palette,Rotation=30,Offset=Vector2.new(-0.25,0)})
+    -- A gradient on CanvasGroup tints its rendered children too. Keep the
+    -- group untinted so the text, input and button retain their full colors.
+    local surface=rect(gate,1,1,W-2,H-2,rgb(255,255,255),200,21)
+    make("UIGradient",surface,{Rotation=90,Color=ColorSequence.new(rgb(42,55,75),dark)})
+    local header=rect(gate,1,1,W-2,70,rgb(36,49,68),201,21)
+    local aurora=rect(header,220,6,224,59,rgb(255,255,255),202,16)
+    make("UIGradient",aurora,{
+        Rotation=-20,Color=ColorSequence.new({k(0,rgb(18,27,44)),k(0.37,rgb(31,81,102)),
+            k(0.53,mint),k(0.59,rgb(79,89,157)),k(0.78,lavender),k(1,rgb(18,27,44))}),
+        Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),
+            NumberSequenceKeypoint.new(0.45,0.72),NumberSequenceKeypoint.new(0.55,0.43),
+            NumberSequenceKeypoint.new(1,1)}),
     })
-    make("ImageLabel", gate, {
-        Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
-        Size = UDim2.fromOffset(420, 250), BackgroundTransparency = 1,
-        Image = "rbxassetid://6014261993", ImageColor3 = Color3.new(0, 0, 0),
-        ImageTransparency = 0.45, ScaleType = Enum.ScaleType.Slice,
-        SliceCenter = Rect.new(49, 49, 450, 450), ZIndex = 0,
-    })
+    local left=rect(header,30,24,9,28,mint,204,3)
+    local right=rect(header,44,19,9,28,lavender,204,3)
+    left.Rotation=23
+    right.Rotation=23
+    caption(header,"CHILE PROJECT",68,9,250,52,17,rgb(251,253,255),Enum.Font.GothamBold)
+    local separator=rect(gate,24,72,W-48,1,rgb(255,255,255),202)
+    make("UIGradient",separator,{Color=palette,
+        Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0.9),
+            NumberSequenceKeypoint.new(0.5,0.25),NumberSequenceKeypoint.new(1,0.9)})})
 
-    make("TextLabel", gate, {
-        BackgroundTransparency = 1, Text = tr("АКТИВАЦИЯ"),
-        Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 22),
-        Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = C.text,
-        TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
-    })
-    make("TextLabel", gate, {
-        BackgroundTransparency = 1, Text = tr("Введите ключ доступа, чтобы открыть меню"),
-        Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 0, 16),
-        Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.muted,
-        TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
-    })
+    -- Subtle winter crystals and snowfall stay away from the input field.
+    local snow={}
+    for i=1,15 do
+        local d=1.5+i%3
+        local flake=rect(header,0,0,d,d,ice,203,3)
+        flake.BackgroundTransparency=0.25+(i%4)*0.15
+        snow[i]=flake
+    end
+    local function iceLine(parent,x1,y1,x2,y2,opacity)
+        local dx,dy=x2-x1,y2-y1
+        local line=make("Frame",parent,{
+            AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromOffset((x1+x2)/2,(y1+y2)/2),
+            Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),1),Rotation=math.deg(math.atan2(dy,dx)),
+            BackgroundColor3=ice,BackgroundTransparency=opacity,BorderSizePixel=0,Active=false,ZIndex=203,
+        })
+        round(line,2)
+    end
+    -- A small six-point crystal in the top right of the header.
+    for i=0,5 do
+        local angle=math.rad(i*60)
+        local x,y=409,35
+        local dx,dy=math.cos(angle),math.sin(angle)
+        iceLine(header,x,y,x+dx*17,y+dy*17,0.22)
+        for _,side in ipairs({-1,1}) do
+            local branch=angle+math.rad(side*145)
+            iceLine(header,x+dx*12,y+dy*12,x+dx*12+math.cos(branch)*6,y+dy*12+math.sin(branch)*6,0.35)
+        end
+    end
 
-    local input = make("TextBox", gate, {
-        Name = "KeyInput",
-        Position = UDim2.fromOffset(30, 72), Size = UDim2.fromOffset(300, 36),
-        BackgroundColor3 = C.card, BorderSizePixel = 0,
-        Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text,
-        PlaceholderText = "CHILE-…", PlaceholderColor3 = C.muted,
-        Text = "", ClearTextOnFocus = false,
-        TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
-    })
-    make("UICorner", input, { CornerRadius = UDim.new(0, 8) })
-    make("UIStroke", input, { Color = C.bind_bd, Thickness = 1, Transparency = 0.3 })
-    keyInput = input
+    caption(gate,tr("АКТИВАЦИЯ"),28,83,W-56,31,20,rgb(251,253,255),Enum.Font.GothamBold)
+    caption(gate,tr("Введите ключ доступа, чтобы открыть меню"),28,116,W-56,24,12,rgb(199,215,234),Enum.Font.Gotham)
 
-    local button = make("TextButton", gate, {
-        Name = "KeyActivate",
-        Position = UDim2.fromOffset(30, 118), Size = UDim2.fromOffset(300, 34),
-        BackgroundColor3 = C.accent, BorderSizePixel = 0, AutoButtonColor = false,
-        Text = tr("Активировать"), Font = Enum.Font.GothamBold, TextSize = 13,
-        TextColor3 = Color3.fromRGB(12, 18, 28), ZIndex = 202,
+    local input=make("TextBox",gate,{
+        Name="KeyInput",Position=UDim2.fromOffset(28,151),Size=UDim2.fromOffset(W-56,46),
+        BackgroundColor3=rgb(46,60,80),BorderSizePixel=0,Font=Enum.Font.Code,
+        TextSize=16,TextColor3=ice,PlaceholderText="CHILE-…",PlaceholderColor3=rgb(177,195,217),
+        Text="",ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Center,ZIndex=204,
     })
-    make("UICorner", button, { CornerRadius = UDim.new(0, 8) })
-    keyButton = button
+    round(input,11)
+    local inputEdge=make("UIStroke",input,{
+        ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=rgb(90,120,152),Thickness=1,Transparency=0.36,
+    })
+    keyInput=input
 
-    local hint = make("TextLabel", gate, {
-        BackgroundTransparency = 1, Text = "",
-        Position = UDim2.fromOffset(0, 158), Size = UDim2.new(1, 0, 0, 18),
-        Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.danger,
-        TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 201,
+    local button=make("TextButton",gate,{
+        Name="KeyActivate",Position=UDim2.fromOffset(28,211),Size=UDim2.fromOffset(W-56,44),
+        BackgroundColor3=rgb(255,255,255),BorderSizePixel=0,AutoButtonColor=false,
+        Text=tr("Активировать"),Font=Enum.Font.GothamBold,TextSize=14,
+        TextColor3=rgb(12,25,40),ZIndex=204,
     })
-    keyHint = hint
-    keyGate = gate
+    round(button,11)
+    local buttonGradient=make("UIGradient",button,{
+        Color=ColorSequence.new({k(0,mint),k(0.56,ice),k(1,lavender)}),Rotation=12,
+    })
+    keyButton=button
+
+    local hint=make("TextLabel",gate,{
+        BackgroundTransparency=1,Text="",Position=UDim2.fromOffset(28,263),Size=UDim2.fromOffset(W-56,22),
+        Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=C.danger,
+        TextXAlignment=Enum.TextXAlignment.Center,ZIndex=203,
+    })
+    keyHint=hint
+
+    local function updateInputEdge()
+        local invalid=hint.Text~="" and input.Text==""
+        local focused=input:IsFocused()
+        inputEdge.Color=invalid and C.danger or (focused and mint or rgb(90,120,152))
+        inputEdge.Thickness=(focused or invalid) and 1.5 or 1
+        inputEdge.Transparency=(focused or invalid) and 0.06 or 0.36
+    end
+    input.Focused:Connect(updateInputEdge)
+    input.FocusLost:Connect(updateInputEdge)
+    input:GetPropertyChangedSignal("Text"):Connect(updateInputEdge)
+    hint:GetPropertyChangedSignal("Text"):Connect(updateInputEdge)
+
+    -- Button feedback is visual only; activation is still connected by lockMenu.
+    button.MouseEnter:Connect(function()
+        buttonGradient.Rotation=20
+    end)
+    button.MouseLeave:Connect(function()
+        buttonGradient.Rotation=12
+    end)
+    local enter=T:Create(gate,TweenInfo.new(0.32,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),
+        {GroupTransparency=0})
+    local glow=T:Create(gradient,TweenInfo.new(4.2,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),
+        {Offset=Vector2.new(0.25,0)})
+    local age,acc=0,0
+    local function update(dt)
+        if not gate.Parent then return end
+        local cam=workspace.CurrentCamera
+        if cam then
+            local vp=cam.ViewportSize
+            scale.Scale=math.clamp(math.min((vp.X-20)/W,(vp.Y-20)/H),0.2,1)
+        end
+        age=age+dt
+        acc=acc+dt
+        if acc<1/30 and dt~=0 then return end
+        acc=0
+        for i,flake in ipairs(snow) do
+            local x=275+((i*0.61803398875+math.sin(age*0.65+i)*0.025)%1)*155
+            local y=6+((i*0.437289+age*(0.12+(i%5)*0.017))%1)*55
+            flake.Position=UDim2.fromOffset(x,y)
+        end
+    end
+    local render=R.RenderStepped:Connect(update)
+    gate.Destroying:Connect(function()
+        render:Disconnect()
+        enter:Cancel()
+        glow:Cancel()
+    end)
+    update(0)
+    enter:Play()
+    glow:Play()
+    keyGate=gate
     return gate
 end
 
