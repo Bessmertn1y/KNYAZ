@@ -135,7 +135,7 @@ local noclipRootPart = nil
 local noclipRootOrig = nil
 
 -- КЛЮЧ-ГЕЙТ
-local VALID_KEY = "CHILE-HELMET-2027"
+local VALID_KEY = "CHILE-SAN-DIEGO-2027"
 local activationPath = "CHILE_Aurora_Access_" .. tostring(LP.UserId) .. ".txt"
 local function loadSavedActivation()
     if type(readfile) ~= "function" then return false end
@@ -2309,15 +2309,37 @@ local function buildGui()
         for _,paint in ipairs(painters) do paint(C.accent,C.accent2) end
     end)
 
+    local lastViewport
+    local function keepPanelInView(center, vp)
+        local halfX = WIDTH * panelScale.Scale / 2
+        local halfY = HEIGHT * panelScale.Scale / 2
+        local marginX = math.min(8, math.max(0, vp.X / 2 - halfX))
+        local marginY = math.min(8, math.max(0, vp.Y / 2 - halfY))
+        local x = math.clamp(center.X, halfX + marginX, math.max(halfX + marginX, vp.X - halfX - marginX))
+        local y = math.clamp(center.Y, halfY + marginY, math.max(halfY + marginY, vp.Y - halfY - marginY))
+        panel.Position = UDim2.fromScale(x / vp.X, y / vp.Y)
+    end
     local function fitPanel()
+        if not panel.Parent then return end
         local cam = workspace.CurrentCamera
         if not cam then return end
-        local ok, vp = pcall(function() return cam.ViewportSize end)
-        if ok and vp and vp.X > 0 and vp.Y > 0 then
-            panelScale.Scale = math.clamp(math.min((vp.X - 16) / WIDTH, (vp.Y - 16) / HEIGHT), 0.3, 1)
-        end
+        local vp = cam.ViewportSize
+        if vp.X <= 0 or vp.Y <= 0 or vp == lastViewport then return end
+        local old = lastViewport or vp
+        local pos = panel.Position
+        local center = Vector2.new(
+            (pos.X.Scale + pos.X.Offset / old.X) * vp.X,
+            (pos.Y.Scale + pos.Y.Offset / old.Y) * vp.Y
+        )
+        local marginX, marginY = math.min(8, vp.X / 4), math.min(8, vp.Y / 4)
+        local fit = math.min((vp.X - 2 * marginX) / WIDTH, (vp.Y - 2 * marginY) / HEIGHT)
+        local preferred = math.clamp(math.min(vp.X / 1920, vp.Y / 1080), 0.85, 2)
+        panelScale.Scale = math.min(fit, preferred)
+        lastViewport = vp
+        state.drag, state.activeSlider = nil, nil
+        keepPanelInView(center, vp)
     end
-    task.defer(fitPanel)
+    fitPanel()
     connect(R.RenderStepped, fitPanel)
 
     connect(dragGrip.InputBegan, function(input)
@@ -2344,10 +2366,9 @@ local function buildGui()
             local center = state.drag.center + delta
             local cam = workspace.CurrentCamera
             local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-            local half = panel.AbsoluteSize / 2
-            local x = vp.X >= 2 * half.X and math.clamp(center.X, half.X, vp.X - half.X) or vp.X / 2
-            local y = vp.Y >= 2 * half.Y and math.clamp(center.Y, half.Y, vp.Y - half.Y) or vp.Y / 2
-            panel.Position = UDim2.fromOffset(x, y)
+            if vp.X > 0 and vp.Y > 0 then
+                keepPanelInView(center, vp)
+            end
         end
     end)
 
