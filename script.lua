@@ -1,3 +1,23 @@
+-- Premium activation
+local Premium = { key = "CHILE-PREMIUM-2027-1", unlocked = false, checked = false }
+
+function Premium.restore(userId)
+    if Premium.checked then return end
+    Premium.checked = true
+    if type(readfile) ~= "function" then return end
+    local ok, value = pcall(readfile, "CHILE_Aurora_Premium_" .. tostring(userId) .. ".txt")
+    Premium.unlocked = ok and value == Premium.key
+end
+
+function Premium.activate(value, userId)
+    if value ~= Premium.key then return false end
+    Premium.unlocked = true
+    if type(writefile) == "function" then
+        pcall(writefile, "CHILE_Aurora_Premium_" .. tostring(userId) .. ".txt", Premium.key)
+    end
+    return true
+end
+
 -- language: Luau, file: CHILE_PROJECT_Noclip_NoAutoWalk.lua, target: Roblox LocalScript (StarterPlayerScripts)
 -- Меню — как в прошлом билде (без изменений логики).
 -- ДОБАВЛЕНО: виджет активных функций в правом верхнем углу, с отступом 16 px от краёв.
@@ -135,7 +155,7 @@ local noclipRootPart = nil
 local noclipRootOrig = nil
 
 -- КЛЮЧ-ГЕЙТ
-local VALID_KEY = "CHILE-HELMET-2027"
+local VALID_KEY = "CHILE-SAN-DIEGO-2027"
 local activationPath = "CHILE_Aurora_Access_" .. tostring(LP.UserId) .. ".txt"
 local function loadSavedActivation()
     if type(readfile) ~= "function" then return false end
@@ -961,6 +981,10 @@ local L={
     dictionary={
         ["Подсветка"]={"Підсвічування","ESP"},
         ["Комбо"]={"Комбо","Combo"},
+        ["Премиум"]={"Преміум","Premium"},
+        ["Премиум активирован"]={"Преміум активовано","Premium activated"},
+        ["Доступ к Премиум"]={"Доступ до Преміум","Premium access"},
+        ["Введите премиум-ключ"]={"Введіть преміум-ключ","Enter premium key"},
         ["Включить подсветку"]={"Увімкнути підсвічування","Enable ESP"},
         ["Автонаведение (камера)"]={"Автонаведення (камера)","SilentAIM (Camera)"},
         ["Скелет"]={"Скелет","Skeleton"},
@@ -1777,10 +1801,53 @@ local function buildGui()
     local scrollESP=makeScroll(392,140)
     local scrollCombo=makeScroll(424,140)
     state.scrollESP,state.scrollCombo=scrollESP,scrollCombo
+    local premium={tab=tab("Премиум",286,77,132),scroll=makeScroll(424,140)}
     local function card(parent,y,height,accent)
         local row=box(parent,0,y,620,height,C.card,21,14)
         border(row,C.border,0.72)
         return row
+    end
+    do
+        Premium.restore(LP.UserId)
+        local gate=card(premium.scroll,0,178,C.accent)
+        label(gate,"Доступ к Премиум",18,8,584,30,18,C.text,true)
+        label(gate,"Введите премиум-ключ",18,43,584,24,12,C.muted)
+        local input=make("TextBox",gate,{
+            Name="PremiumKey",Position=UDim2.fromOffset(18,76),Size=UDim2.fromOffset(410,42),
+            BackgroundColor3=C.bind_bg,BorderSizePixel=0,Font=Enum.Font.Code,TextSize=14,
+            TextColor3=C.text,PlaceholderText="CHILE-…",PlaceholderColor3=C.muted,
+            Text="",ClearTextOnFocus=false,ZIndex=24,
+        })
+        round(input,9)
+        border(input,C.bind_bd,0.4)
+        local activate=L.bind(make("TextButton",gate,{
+            Position=UDim2.fromOffset(440,76),Size=UDim2.fromOffset(162,42),
+            BackgroundColor3=C.bind_bd,BorderSizePixel=0,TextColor3=C.text,
+            Font=Enum.Font.GothamBold,TextSize=13,Text="",ZIndex=24,
+        }),"Активировать")
+        round(activate,9)
+        addRipple(activate,9)
+        local hint=label(gate,"",18,124,584,38,12,C.danger)
+        local activated=label(premium.scroll,"Премиум активирован",18,10,584,40,14,C.muted,true)
+        activated.Visible=false
+        premium.refresh=function()
+            gate.Visible=not Premium.unlocked
+            activated.Visible=Premium.unlocked
+        end
+        local function activatePremium()
+            local key=input.Text:match("^%s*(.-)%s*$")
+            if Premium.activate(key,LP.UserId) then
+                input.Text=""
+                hint.Text=""
+                premium.refresh()
+            else
+                hint.Text=tr("Неверный ключ")
+            end
+        end
+        connect(activate.Activated,activatePremium)
+        connect(input.FocusLost,function(enterPressed)
+            if enterPressed then activatePremium() end
+        end)
     end
     local function makeSwitch(row, y, initial, changed)
         local switch = make("TextButton", row, {
@@ -2254,6 +2321,10 @@ local function buildGui()
         tabCombo.Indicator.Visible = state.activeTab == "Combo"
         scrollESP.Visible = state.activeTab == "ESP"
         scrollCombo.Visible = state.activeTab == "Combo"
+        premium.tab.TextColor3 = state.activeTab == "Premium" and C.text or C.muted
+        premium.tab.Indicator.Visible = state.activeTab == "Premium"
+        premium.scroll.Visible = state.activeTab == "Premium"
+        if premium.scroll.Visible then premium.refresh() end
     end
 
     local function setTab(name)
@@ -2263,6 +2334,7 @@ local function buildGui()
 
     connect(tabESP.Activated, function() setTab("ESP") end)
     connect(tabCombo.Activated, function() setTab("Combo") end)
+    connect(premium.tab.Activated, function() setTab("Premium") end)
     refreshTabs()
     local showing,progress=false,0
     local introActive=false
