@@ -210,17 +210,26 @@ local function markFovDirty()
 end
 
 local function updateFovCache()
-    if not fovParamsDirty then return end
-    fovParamsDirty = false
     local cam = workspace.CurrentCamera
-    if not cam then return end
-    cachedVpSize = cam.ViewportSize
-    cachedFovRad = math.rad(cam.FieldOfView)
+    if not cam then
+        fovParamsDirty = true
+        return
+    end
+    local vp = cam.ViewportSize
+    local fovRad = math.rad(cam.FieldOfView)
+    local radius = S.silentaim.fov
+    if not fovParamsDirty and cachedVpSize == vp
+        and cachedFovRad == fovRad and cachedFovPx == radius then
+        return
+    end
+    cachedVpSize = vp
+    cachedFovRad = fovRad
     local tanHalfV = math.tan(cachedFovRad * 0.5)
     cachedHalfH = math.max(cachedVpSize.Y, 1) * 0.5
-    cachedFovPx = S.silentaim.fov
+    cachedFovPx = radius
     cachedTargetTan = (cachedFovPx / cachedHalfH) * tanHalfV
     cachedTargetAngle = math.atan(cachedTargetTan)
+    fovParamsDirty = false
 end
 
 local function buildIndex(force)
@@ -2559,6 +2568,7 @@ connect(R.RenderStepped, noclipApplyPhase)
 
 -- auto heal (не тронут)
 local function resetTransient()
+    markFovDirty()
     aiming = false
     aimHold = false
     aimPart = nil
