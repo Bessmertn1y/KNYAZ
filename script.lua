@@ -155,7 +155,7 @@ local noclipRootPart = nil
 local noclipRootOrig = nil
 
 -- КЛЮЧ-ГЕЙТ
-local VALID_KEY = "CHILE-SAN-DIEGO-2027"
+local VALID_KEY = "CHILE-HELMET-2027"
 local activationPath = "CHILE_Aurora_Access_" .. tostring(LP.UserId) .. ".txt"
 local function loadSavedActivation()
     if type(readfile) ~= "function" then return false end
