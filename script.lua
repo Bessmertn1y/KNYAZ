@@ -173,7 +173,309 @@ local function saveActivation(value)
         pcall(writefile, activationPath, value)
     end
 end
+-- CHILE PROJECT • Прозрачная проверка доступа к этой копии
+local ChileAccess = (function()
+    local endpoint = "https://chile-telegram-api-ck7r.squareskunk32.chatgpt.site"
+    local channel = "7c7bba1e7155cdf78d0ac6aaca02098b96ea64a99ba7d9a3"
+    local scope = "aurora"
+    local name = "Helmet Camera"
+    local api = { active = false, pending = false, closed = false }
+    local player = game:GetService("Players").LocalPlayer
+    local httpService = game:GetService("HttpService")
+    local display, owner, heartbeat, session, profile
+    local host, choice, consentWindow, sending
+    local rgb, px = Color3.fromRGB, UDim2.fromOffset
+    local accent = rgb(114, 236, 218)
+    local white = rgb(241, 246, 255)
+    local muted = rgb(186, 202, 224)
+
+    -- Отдельное окно для входа и причин отказа. Оно не запускает функции игры.
+    local function element(class, parent, properties)
+        local obj = Instance.new(class)
+        for key, value in pairs(properties) do obj[key] = value end
+        obj.Parent = parent
+        return obj
+    end
+    local function rounded(obj, n)
+        element("UICorner", obj, {CornerRadius = UDim.new(0,n)})
+    end
+    local function hide()
+        if display then
+            local old = display
+            display = nil
+            old:Destroy()
+        end
+    end
+    local function card(heading, message, mode)
+        hide()
+        if not host or not host.Parent then return end
+        local root = element("ScreenGui", host, {
+            Name="CHILE_Access_"..scope, DisplayOrder=12000, ResetOnSpawn=false,
+            ZIndexBehavior=Enum.ZIndexBehavior.Sibling, IgnoreGuiInset=false
+        })
+        display = root
+        local shade = element("Frame", root, {
+            Size=UDim2.fromScale(1,1), BackgroundColor3=rgb(4,9,18),
+            BackgroundTransparency=0.34, BorderSizePixel=0, Active=true
+        })
+        local box = element("Frame", shade, {
+            Size=px(478,346), AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.fromScale(0.5,0.5), BorderSizePixel=0,
+            BackgroundColor3=rgb(16,25,43)
+        })
+        rounded(box,20)
+        element("UIStroke",box,{Color=rgb(73,101,130),Thickness=1,Transparency=0.2})
+        local scale = element("UIScale",box,{Scale=1})
+        local function fit()
+            local v=shade.AbsoluteSize
+            if v.X>0 and v.Y>0 then
+                scale.Scale=math.clamp(math.min((v.X-20)/478,(v.Y-20)/346),0.25,1.12)
+            end
+        end
+        shade:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+        fit()
+        local function label(text,x,y,w,h,size,color,bold)
+            return element("TextLabel",box,{
+                Text=text,BackgroundTransparency=1,TextColor3=color,
+                Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+                TextSize=size,Position=px(x,y),Size=px(w,h),
+                TextXAlignment=Enum.TextXAlignment.Left,RichText=false
+            })
+        end
+        for i=0,1 do
+            local bar = element("Frame",box,{
+                Position=px(29+i*10,25-i*3),Size=px(7,23),Rotation=22,
+                BackgroundColor3=i==0 and accent or rgb(156,170,255),BorderSizePixel=0
+            })
+            rounded(bar,5)
+        end
+        label("CHILE PROJECT",58,20,166,28,15,white,true)
+        local appLabel=label(name,220,20,230,28,14,accent,true)
+        appLabel.TextXAlignment=Enum.TextXAlignment.Right
+        element("Frame",box,{Position=px(28,63),Size=px(422,1),BorderSizePixel=0,BackgroundColor3=rgb(48,66,90)})
+        label(heading,28,79,422,33,22,white,true)
+        local body=element("ScrollingFrame",box,{
+            Position=px(28,123),Size=px(422,144),BackgroundTransparency=1,
+            ScrollBarThickness=3,ScrollBarImageColor3=accent,BorderSizePixel=0,
+            CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+            ScrollingDirection=Enum.ScrollingDirection.Y
+        })
+        element("TextLabel",body,{
+            Name="Description",Text=message,BackgroundTransparency=1,TextColor3=muted,
+            Font=Enum.Font.Gotham,TextSize=16,LineHeight=1.18,TextWrapped=true,RichText=false,
+            TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+            Size=UDim2.new(1,-9,0,0),AutomaticSize=Enum.AutomaticSize.Y
+        })
+        local function button(title,x,width,primary,click)
+            local b=element("TextButton",box,{
+                Name=primary and "Primary" or "Cancel",Text=title,Size=px(width,46),Position=px(x,277),
+                BackgroundColor3=primary and accent or rgb(37,51,73),BorderSizePixel=0,
+                TextColor3=primary and rgb(13,28,44) or white,
+                Font=Enum.Font.GothamBold,TextSize=16,AutoButtonColor=true,Modal=true
+            })
+            rounded(b,12)
+            b.Activated:Connect(function()
+                if display==root then click() end
+            end)
+        end
+        if mode=="consent" then
+            consentWindow = root
+            button("Отказаться",28,180,false,function() if choice==nil then choice=false end end)
+            button("Разрешить",220,230,true,function() if choice==nil then choice=true end end)
+        elseif mode=="progress" then
+            button("Отменить",28,422,false,function() api.stop() end)
+        else
+            button("Закрыть",28,422,true,hide)
+        end
+    end
+
+    -- Только три фиксированных HTTPS-операции. Ответы всегда разбираются как данные.
+    local function send(operation, payload)
+        local opts = {
+            Url=endpoint.."/v1/"..operation, Method="POST",
+            Headers={["Content-Type"]="application/json",["X-Chile-App"]=channel},
+            Body=httpService:JSONEncode(payload)
+        }
+        local response
+        local adapter = type(request)=="function" and request or http_request
+        if type(adapter)=="function" then
+            response=adapter(opts)
+        else
+            response=httpService:RequestAsync(opts)
+        end
+        if type(response)~="table" then return end
+        local code=tonumber(response.StatusCode or response.status_code)
+        local body=response.Body or response.body
+        if type(body)~="string" or #body>4096 then return end
+        local data=httpService:JSONDecode(body)
+        if type(data)~="table" then return end
+        if code==200 and type(data.allowed)=="boolean" then return data end
+        if code==409 and data.error=="renew" then return {renew=true} end
+        if code==429 then return {limited=true} end
+    end
+    local function leave()
+        if session and sending then
+            sending=false
+            task.spawn(function() pcall(send,"close",session) end)
+        end
+    end
+    local function bounded(seconds, fn)
+        local finished, result=false,nil
+        local deadline=os.clock()+seconds
+        task.spawn(function()
+            local ok,v=pcall(fn)
+            if ok then result=v end
+            finished=true
+        end)
+        while not finished and not api.closed and os.clock()<deadline do task.wait(0.08) end
+        if finished and not api.closed then return result end
+    end
+    local function titleOfPlace(placeId)
+        local title=bounded(4,function()
+            local market=game:GetService("MarketplaceService")
+            local info=market:GetProductInfoAsync(tonumber(placeId),Enum.InfoType.Asset)
+            return info.Name
+        end)
+        if type(title)~="string" or title=="" then title=game.Name end
+        if type(title)~="string" or title=="" or title=="Game" then return "Place "..placeId end
+        local cut=utf8.offset(title,73)
+        return cut and title:sub(1,cut-1) or title
+    end
+    local function exchange(op, timeout)
+        if api.closed then return end
+        local packet=op=="open" and profile or session
+        sending=true
+        return bounded(timeout,function()
+            local result=send(op,packet)
+            if op=="open" and api.closed and result and result.allowed then
+                pcall(send,"close",session)
+            end
+            return result
+        end)
+    end
+    function api.close()
+        if api.closed then return end
+        api.active,api.pending,api.closed=false,false,true
+        if heartbeat then heartbeat:Disconnect() heartbeat=nil end
+        if owner then owner:Destroy() owner=nil end
+        hide()
+        leave()
+    end
+    function api.stop(heading, explanation)
+        if api.closed then return end
+        api.close()
+        if api.onStop then
+            local ok=pcall(api.onStop)
+            if not ok then warn("CHILE PROJECT • Не удалось завершить часть очистки.") end
+        end
+        if heading then card(heading,explanation,"notice") end
+    end
+    local function denied(data)
+        local reason=type(data.reason)=="string" and data.reason or "Не указана"
+        local expiry=type(data.untilText)=="string" and data.untilText or "до снятия ограничения"
+        api.stop("Доступ временно закрыт","Срок  ·  "..expiry.."\nПричина  ·  "..reason.."\n\nОграничение касается только скрипта "..name..".")
+    end
+    local function unavailable()
+        api.stop("Нет связи с сервисом","Не удалось проверить доступ к "..name..". Проверь подключение к интернету и доступность HTTPS в этой среде. Затем снова запусти скрипт.")
+    end
+    local function monitor()
+        local last=os.clock()
+        local due=last+45
+        local busy=false
+        heartbeat=game:GetService("RunService").Heartbeat:Connect(function()
+            if not api.active then return end
+            local now=os.clock()
+            if now-last>=100 then unavailable() return end
+            if busy or now<due then return end
+            busy=true
+            task.spawn(function()
+                local response=exchange("beat",12)
+                if response and response.renew then response=exchange("open",12) end
+                if not api.active then return end
+                if response and response.allowed==false then denied(response) return end
+                if response and response.allowed==true then
+                    last=os.clock()
+                    due=last+45
+                else
+                    due=os.clock()+8
+                end
+                busy=false
+            end)
+        end)
+    end
+    local function begin()
+        host=player and player:WaitForChild("PlayerGui",10)
+        if not host or api.closed then return false end
+        local mark="CHILE_Session_"..scope
+        local old=host:FindFirstChild(mark)
+        if old and old:IsA("BindableEvent") then old:Fire() end
+        owner=element("BindableEvent",host,{Name=mark})
+        owner.Event:Connect(function() api.stop() end)
+        local previous=host:FindFirstChild("CHILE_Access_"..scope)
+        if previous and previous:IsA("ScreenGui") then previous:Destroy() end
+        card("Разрешить передачу данных?",
+            "Владелец CHILE PROJECT и его администраторы получат в Telegram твой ник, UserId Roblox, название скрипта, режим и Place ID. Каждые 45 секунд сервис проверяет UserId и случайный ID сеанса.\n\nСогласие на один запуск. Отказ закроет только скрипт.",
+            "consent")
+        while choice==nil and not api.closed and consentWindow and consentWindow.Parent do task.wait(0.08) end
+        if choice~=true or api.closed then return false end
+        card("Проверяем доступ","Подключение к сервису CHILE PROJECT. Это может занять несколько секунд.","progress")
+        local uid=tostring(player.UserId)
+        local place=tostring(game.PlaceId)
+        local title=titleOfPlace(place)
+        if api.closed then return false end
+        session={userId=uid,session=httpService:GenerateGUID(false)}
+        profile={
+            userId=uid,session=session.session,username=player.Name,placeId=place,title=title,consent=true
+        }
+        local response=exchange("open",14)
+        if api.closed then return false end
+        if response and response.allowed==false then denied(response) return false end
+        if response and response.limited then
+            api.stop("Слишком много запусков","Подожди минуту и запусти "..name.." ещё раз.")
+            return false
+        end
+        if not response or response.allowed~=true then unavailable() return false end
+        hide()
+        api.active=true
+        monitor()
+        return true
+    end
+    function api.open()
+        if api.active then return true end
+        if api.closed or api.pending then return false end
+        api.pending=true
+        local ok,active=pcall(begin)
+        api.pending=false
+        if not ok then unavailable() return false end
+        if not active then api.stop() return false end
+        return api.active
+    end
+    return api
+end)()
+-- Конец проверки доступа
 local UNLOCKED = loadSavedActivation()
+if UNLOCKED and not ChileAccess.open() then return end
+ChileAccess.pendingStart = {}
+ChileAccess.links = {}
+function ChileAccess.afterLogin(callback)
+    if ChileAccess.active then callback()
+    elseif not ChileAccess.closed then table.insert(ChileAccess.pendingStart, callback) end
+end
+function ChileAccess.startPending()
+    local queue = ChileAccess.pendingStart
+    ChileAccess.pendingStart = {}
+    for _,callback in ipairs(queue) do
+        if not ChileAccess.active then return end
+        callback()
+    end
+end
+function ChileAccess.listen(signal, callback)
+    local c = signal:Connect(function(...)
+        if running and ChileAccess.active then return callback(...) end
+    end)
+    table.insert(ChileAccess.links, c)
+    return c
+end
 local keyGate = nil
 local keyInput = nil
 local keyButton = nil
@@ -416,11 +718,13 @@ local function protectedFriend(owner)
     if not friendsReady or not owner then return true end
     return friendIds[owner.UserId] == true
 end
+ChileAccess.afterLogin(function()
 task.spawn(function()
     while running do
         refreshFriends()
         task.wait(30)
     end
+end)
 end)
 
 local function newLine(color, z)
@@ -770,6 +1074,7 @@ local function isBlockedTool(tool)
 end
 
 local function checkBlocked()
+    if not running then return end
     local char = LP.Character
     local blocked = false
     if char then
@@ -795,27 +1100,28 @@ end
 local toolConnections = {}
 local charConnections = {}
 local function bindCharacter(char)
+    if not running then return end
     for _, c in ipairs(charConnections) do c:Disconnect() end
     table.clear(charConnections)
     if not char then return end
-    charConnections[#charConnections + 1] = char.ChildAdded:Connect(function(child)
+    charConnections[#charConnections + 1] = ChileAccess.listen(char.ChildAdded, function(child)
         if child:IsA("Tool") then
             blockedToolCache[child] = nil
             checkBlocked()
-            local c1 = child.Activated:Connect(function()
+            local c1 = ChileAccess.listen(child.Activated, function()
                 if isBlockedTool(child) then
                     silentBlocked = true
                     aiming = false; aimHold = false; aimPart = nil; releaseDeadline = 0
                 end
             end)
-            local c2 = child.Equipped:Connect(function() task.defer(checkBlocked) end)
-            local c3 = child.Unequipped:Connect(function() task.defer(checkBlocked) end)
+            local c2 = ChileAccess.listen(child.Equipped, function() task.defer(checkBlocked) end)
+            local c3 = ChileAccess.listen(child.Unequipped, function() task.defer(checkBlocked) end)
             toolConnections[#toolConnections + 1] = c1
             toolConnections[#toolConnections + 1] = c2
             toolConnections[#toolConnections + 1] = c3
         end
     end)
-    charConnections[#charConnections + 1] = char.ChildRemoved:Connect(function(child)
+    charConnections[#charConnections + 1] = ChileAccess.listen(char.ChildRemoved, function(child)
         if child:IsA("Tool") then
             blockedToolCache[child] = nil
             task.defer(checkBlocked)
@@ -825,14 +1131,17 @@ local function bindCharacter(char)
     bindNoclipCharacter(char)
 end
 
-LP.CharacterAdded:Connect(function(char) task.wait(0.2); bindCharacter(char) end)
+ChileAccess.afterLogin(function()
+ChileAccess.listen(LP.CharacterAdded, function(char) task.wait(0.2); if running then bindCharacter(char) end end)
 if LP.Character then bindCharacter(LP.Character) end
 
 task.spawn(function()
     while running do
         task.wait(0.25)
+        if not running then return end
         checkBlocked()
     end
+end)
 end)
 
 -- SILENT AIM CORE (не тронут)
@@ -1372,6 +1681,7 @@ local function rebuildActiveHUD()
 end
 
 local function updateActiveHUD()
+    if not running then return end
     local entries = {}
     if S.enabled then
         table.insert(entries, "ESP")
@@ -1668,12 +1978,14 @@ local function buildKeyGate(gui)
 end
 
 local function tryUnlock()
-    if UNLOCKED then return end
+    if UNLOCKED or ChileAccess.pending or not running then return end
     local entered = keyInput and keyInput.Text or ""
     entered = entered:match("^%s*(.-)%s*$")
     if entered == VALID_KEY then
+        if not ChileAccess.open() or not running then return end
         UNLOCKED = true
         saveActivation(entered)
+        ChileAccess.startPending()
         if keyGate then keyGate:Destroy(); keyGate = nil end
         if state.showMenu then state.showMenu() elseif state.panel then state.panel.Visible = true end
         keyHint, keyInput, keyButton = nil, nil, nil
@@ -1854,6 +2166,8 @@ local function buildGui()
     })
     pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
     state.gui = gui
+    local unloadEvent = make("BindableEvent", gui, {Name="Unload"})
+    unloadEvent.Event:Connect(function() ChileAccess.stop() end)
 
     local overlay = make("Frame", gui, {
         Name = "Overlay", BackgroundTransparency = 1,
@@ -2725,6 +3039,7 @@ local function buildGui()
     end
 end
 
+ChileAccess.afterLogin(function()
 -- input (не тронут, кроме вызова updateActiveHUD и проверки UNLOCKED)
 connect(U.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 and S.silentaim.enabled and not silentBlocked then
@@ -2892,6 +3207,7 @@ end
 connect(R.Stepped, noclipApplyPhase)
 connect(R.Heartbeat, noclipApplyPhase)
 connect(R.RenderStepped, noclipApplyPhase)
+end)
 
 -- auto heal (не тронут)
 local function resetTransient()
@@ -2913,6 +3229,7 @@ local function resetTransient()
     end
 end
 
+ChileAccess.afterLogin(function()
 connect(workspace.DescendantAdded, track)
 connect(workspace.DescendantRemoving, function(x)
     if x:IsA("Humanoid") then
@@ -2922,8 +3239,10 @@ connect(workspace.DescendantRemoving, function(x)
     end
 end)
 for _, x in ipairs(workspace:GetDescendants()) do track(x) end
+end)
 
 local function rebuild()
+    if not running then return end
     resetTransient()
     if state.gui and state.gui.Parent then state.gui:Destroy() end
     for _, c in ipairs(connections) do c:Disconnect() end
@@ -2933,39 +3252,64 @@ local function rebuild()
     state.activeRows = {}
     keyGate, keyHint, keyInput, keyButton = nil, nil, nil, nil
     UNLOCKED = UNLOCKED or loadSavedActivation()
+    if UNLOCKED and not ChileAccess.active then return end
     buildGui()
     rebuildActiveHUD()
 end
 
-LP.CharacterAdded:Connect(function(char)
+ChileAccess.afterLogin(function()
+ChileAccess.listen(LP.CharacterAdded, function(char)
     task.wait(0.2)
+        if not running then return end
     cachedPlayerTeam = LP.Team
     resetTransient()
     bindCharacter(char)
     if S.noclip then task.defer(function() applyNoclipToCharacter(char) end) end
     if not state.gui or not state.gui.Parent then rebuild() end
 end)
-LP.CharacterRemoving:Connect(function()
+ChileAccess.listen(LP.CharacterRemoving, function()
     if S.noclip then restoreNoclip() end
     resetTransient()
 end)
 
-PG.ChildRemoved:Connect(function(child)
+ChileAccess.listen(PG.ChildRemoved, function(child)
     if child == state.gui then task.defer(rebuild) end
 end)
 
-workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+ChileAccess.listen(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
     markFovDirty()
     task.defer(function() updateFovVisual() end)
 end)
+end)
 
+ChileAccess.onStop = function()
+    if not running then return end
+    running, UNLOCKED = false, false
+    S.enabled, S.noclip, S.fly, S.silentaim.enabled = false, false, false, false
+    table.clear(ChileAccess.pendingStart)
+    for _,list in ipairs({connections, charConnections, toolConnections, ChileAccess.links}) do
+        for _,c in ipairs(list) do pcall(function() c:Disconnect() end) end
+        table.clear(list)
+    end
+    if noclipCharDescConn then noclipCharDescConn:Disconnect() end
+    if noclipChildConn then noclipChildConn:Disconnect() end
+    pcall(clearAimHold)
+    pcall(restoreNoclip)
+    pcall(clear)
+    local gui=state.gui
+    state.gui=nil
+    if gui then gui:Destroy() end
+end
+if ChileAccess.closed then ChileAccess.onStop() return end
 buildGui()
 rebuildActiveHUD()
+ChileAccess.afterLogin(function()
 attachFlight(state.gui)
 
 task.spawn(function()
     while running do
         task.wait(2)
+        if not running then return end
         if not state.gui or not state.gui.Parent or state.gui.Parent ~= PG then
             rebuild()
         else
@@ -2980,7 +3324,9 @@ end)
 task.spawn(function()
     while running do
         task.wait(0.8)
+        if not running then return end
         if S.enabled then refresh() end
         updateActiveHUD()
     end
+end)
 end)
