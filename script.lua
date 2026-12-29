@@ -180,7 +180,10 @@ local ChileAccess = (function()
     local scope = "aurora"
     local name = "Helmet Camera"
     local api = { active = false, pending = false, closed = false }
-    local player = game:GetService("Players").LocalPlayer
+    local players = game:GetService("Players")
+    local player = players.LocalPlayer
+    local exitLinks = {}
+    local beatInterval = 6
     local httpService = game:GetService("HttpService")
     local display, owner, heartbeat, session, profile
     local host, choice, consentWindow, sending
@@ -206,9 +209,10 @@ local ChileAccess = (function()
             old:Destroy()
         end
     end
-    local function card(heading, message, mode)
+    local function card(heading, message, mode, remember)
         hide()
         if not host or not host.Parent then return end
+        local height=mode=="consent" and 412 or 346
         local root = element("ScreenGui", host, {
             Name="CHILE_Access_"..scope, DisplayOrder=12000, ResetOnSpawn=false,
             ZIndexBehavior=Enum.ZIndexBehavior.Sibling, IgnoreGuiInset=false
@@ -219,7 +223,7 @@ local ChileAccess = (function()
             BackgroundTransparency=0.34, BorderSizePixel=0, Active=true
         })
         local box = element("Frame", shade, {
-            Size=px(478,346), AnchorPoint=Vector2.new(0.5,0.5),
+            Size=px(478,height), AnchorPoint=Vector2.new(0.5,0.5),
             Position=UDim2.fromScale(0.5,0.5), BorderSizePixel=0,
             BackgroundColor3=rgb(16,25,43)
         })
@@ -229,7 +233,7 @@ local ChileAccess = (function()
         local function fit()
             local v=shade.AbsoluteSize
             if v.X>0 and v.Y>0 then
-                scale.Scale=math.clamp(math.min((v.X-20)/478,(v.Y-20)/346),0.25,1.12)
+                scale.Scale=math.clamp(math.min((v.X-20)/478,(v.Y-20)/height),0.25,1.12)
             end
         end
         shade:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
@@ -255,7 +259,7 @@ local ChileAccess = (function()
         element("Frame",box,{Position=px(28,63),Size=px(422,1),BorderSizePixel=0,BackgroundColor3=rgb(48,66,90)})
         label(heading,28,79,422,33,22,white,true)
         local body=element("ScrollingFrame",box,{
-            Position=px(28,123),Size=px(422,144),BackgroundTransparency=1,
+            Position=px(28,123),Size=px(422,height-202),BackgroundTransparency=1,
             ScrollBarThickness=3,ScrollBarImageColor3=accent,BorderSizePixel=0,
             CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
             ScrollingDirection=Enum.ScrollingDirection.Y
@@ -268,7 +272,7 @@ local ChileAccess = (function()
         })
         local function button(title,x,width,primary,click)
             local b=element("TextButton",box,{
-                Name=primary and "Primary" or "Cancel",Text=title,Size=px(width,46),Position=px(x,277),
+                Name=primary and "Primary" or "Cancel",Text=title,Size=px(width,46),Position=px(x,height-69),
                 BackgroundColor3=primary and accent or rgb(37,51,73),BorderSizePixel=0,
                 TextColor3=primary and rgb(13,28,44) or white,
                 Font=Enum.Font.GothamBold,TextSize=16,AutoButtonColor=true,Modal=true
@@ -280,8 +284,8 @@ local ChileAccess = (function()
         end
         if mode=="consent" then
             consentWindow = root
-            button("Отказаться",28,180,false,function() if choice==nil then choice=false end end)
-            button("Разрешить",220,230,true,function() if choice==nil then choice=true end end)
+            button("Отказаться",28,150,false,function() if choice==nil then choice=false end end)
+            button(remember and "Разрешить и запомнить" or "Разрешить",190,260,true,function() if choice==nil then choice=true end end)
         elseif mode=="progress" then
             button("Отменить",28,422,false,function() api.stop() end)
         else
@@ -293,7 +297,7 @@ local ChileAccess = (function()
     local function send(operation, payload)
         local opts = {
             Url=endpoint.."/v1/"..operation, Method="POST",
-            Headers={["Content-Type"]="application/json",["X-Chile-App"]=channel},
+            Headers={["Content-Type"]="application/json",["X-Chile-App"]=channel,["X-Chile-Presence"]="2"},
             Body=httpService:JSONEncode(payload)
         }
         local response
@@ -357,9 +361,11 @@ local ChileAccess = (function()
         if api.closed then return end
         api.active,api.pending,api.closed=false,false,true
         if heartbeat then heartbeat:Disconnect() heartbeat=nil end
+        for _,link in ipairs(exitLinks) do link:Disconnect() end
+        table.clear(exitLinks)
+        leave()
         if owner then owner:Destroy() owner=nil end
         hide()
-        leave()
     end
     function api.stop(heading, explanation)
         if api.closed then return end
@@ -378,9 +384,27 @@ local ChileAccess = (function()
     local function unavailable()
         api.stop("Нет связи с сервисом","Не удалось проверить доступ к "..name..". Проверь подключение к интернету и доступность HTTPS в этой среде. Затем снова запусти скрипт.")
     end
+    local function watchExit()
+        local function connect(signal,fn)
+            if signal then table.insert(exitLinks,signal:Connect(fn)) end
+        end
+        local function finish()
+            if not api.closed then api.stop() end
+        end
+        connect(players.PlayerRemoving,function(leaving)
+            if leaving==player then finish() end
+        end)
+        connect(player.AncestryChanged,function(_,parent)
+            if parent==nil then finish() end
+        end)
+        connect(host.Destroying,finish)
+        connect(player.OnTeleport,function(state)
+            if state==Enum.TeleportState.InProgress then finish() end
+        end)
+    end
     local function monitor()
         local last=os.clock()
-        local due=last+45
+        local due=last+beatInterval
         local busy=false
         heartbeat=game:GetService("RunService").Heartbeat:Connect(function()
             if not api.active then return end
@@ -389,19 +413,59 @@ local ChileAccess = (function()
             if busy or now<due then return end
             busy=true
             task.spawn(function()
-                local response=exchange("beat",12)
+                local response=exchange("beat",5)
                 if response and response.renew then response=exchange("open",12) end
                 if not api.active then return end
                 if response and response.allowed==false then denied(response) return end
                 if response and response.allowed==true then
                     last=os.clock()
-                    due=last+45
+                    due=last+beatInterval
                 else
-                    due=os.clock()+8
+                    due=os.clock()+3
                 end
                 busy=false
             end)
         end)
+    end
+    -- Одно явное согласие для этих трёх скриптов, данного аккаунта и хранилища.
+    local function requestConsent(uid)
+        local key="CHILE_PROJECT_Consent_"..uid
+        local path=key..".txt"
+        local stamp="CHILE_PROJECT|telegram-v1|esp+mm2+aurora|"..endpoint.."|"..uid
+        local canRead=type(readfile)=="function"
+        local canSave=canRead and type(writefile)=="function"
+        local sessionCache=type(shared)=="table" and shared or nil
+        local function onDisk()
+            if not canRead then return false end
+            local ok,value=pcall(readfile,path)
+            return ok and value==stamp
+        end
+        local function remembered()
+            return onDisk() or (sessionCache and rawget(sessionCache,key)==stamp)
+        end
+        if remembered() then return true end
+        if api.closed or not host.Parent then return false end
+
+        -- Если другой скрипт уже спрашивает разрешение, дождаться того же решения.
+        local current=host:FindFirstChild(key)
+        if current and current:IsA("ScreenGui") then
+            while current.Parent and host.Parent and not api.closed do task.wait(0.08) end
+            return not api.closed and host.Parent~=nil and remembered()
+        end
+        local notice=canSave and ("Запомним согласие для @"..player.Name.." на этом устройстве.")
+            or (sessionCache and "Согласие действует до выхода из игры." or "Согласие действует только на этот запуск.")
+        card("Разрешить передачу данных?",
+            "При каждом запуске Trident, Helmet Camera или Murder Mystery 2 владелец CHILE PROJECT и его администраторы получат в Telegram твой ник, UserId Roblox, название скрипта, режим и Place ID. Раз в 6 секунд сервис сверяет UserId и случайный ID сеанса.\n\n"..notice.." Отказ закроет только скрипт.",
+            "consent",canSave)
+        if not consentWindow then return false end
+        consentWindow.Name=key
+        while choice==nil and not api.closed and consentWindow.Parent do task.wait(0.08) end
+        if choice~=true or api.closed or not consentWindow.Parent then return false end
+        if canSave and pcall(writefile,path,stamp) and onDisk() then return true end
+        if sessionCache and pcall(rawset,sessionCache,key,stamp) then
+            return true,"Согласие сохранено до выхода из игры. При следующем входе запрос появится снова."
+        end
+        return true,"Сохранить согласие на устройстве не удалось. Оно действует только на этот запуск."
     end
     local function begin()
         host=player and player:WaitForChild("PlayerGui",10)
@@ -413,13 +477,11 @@ local ChileAccess = (function()
         owner.Event:Connect(function() api.stop() end)
         local previous=host:FindFirstChild("CHILE_Access_"..scope)
         if previous and previous:IsA("ScreenGui") then previous:Destroy() end
-        card("Разрешить передачу данных?",
-            "Владелец CHILE PROJECT и его администраторы получат в Telegram твой ник, UserId Roblox, название скрипта, режим и Place ID. Каждые 45 секунд сервис проверяет UserId и случайный ID сеанса.\n\nСогласие на один запуск. Отказ закроет только скрипт.",
-            "consent")
-        while choice==nil and not api.closed and consentWindow and consentWindow.Parent do task.wait(0.08) end
-        if choice~=true or api.closed then return false end
-        card("Проверяем доступ","Подключение к сервису CHILE PROJECT. Это может занять несколько секунд.","progress")
         local uid=tostring(player.UserId)
+        local accepted,note=requestConsent(uid)
+        if not accepted or api.closed then return false end
+        card("Проверяем доступ",note or "Подключение к сервису CHILE PROJECT. Это может занять несколько секунд.","progress")
+        watchExit()
         local place=tostring(game.PlaceId)
         local title=titleOfPlace(place)
         if api.closed then return false end
